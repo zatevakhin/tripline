@@ -1,0 +1,11 @@
+[workspace]
+members = ["tripline-core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+proc-macro2 = "1"
+syn = "2"

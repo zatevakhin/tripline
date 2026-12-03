@@ -1,0 +1,10 @@
+[package]
+name = "tripline-core"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.85"
+description = "Lock keys shared by the tripline macros and cargo-tripline; depend on tripline instead"
+
+[dependencies]
+proc-macro2.workspace = true
+syn = { workspace = true, features = ["full"] }
