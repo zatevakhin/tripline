@@ -1,10 +1,143 @@
-# Rust template
+# Tripline
 
-This template provides a `flake-parts` development shell for Rust.
+Tripline makes changes to selected Rust items fail compilation until a reviewer
+accepts a new fingerprint. Use `#[tripline::locked]` for an entire item, and
+`#[tripline::locked_signature]` for a function or method declaration whose body
+should remain editable.
 
-## Next steps
+## Set up a lock
 
-```bash
-nix develop
-cargo init --vcs none .
+Install the CLI from this workspace (Rust 1.95 or later; the `tripline` crate
+itself needs Rust 1.85):
+
+```sh
+cargo install --locked --path cargo-tripline
+```
+
+Add `tripline` as a dependency in the crate that uses it (a dev-dependency is
+enough if the locks are used only in tests). For a local checkout, for example:
+
+```sh
+cargo add --path /path/to/tripline/tripline
+```
+
+`tripline` brings in `tripline-core`, which holds the code both the macros and
+the CLI use to compute lock keys. Don't depend on `tripline-core` directly.
+
+Put a lock on the item. `reason` and `see` are optional context shown when the
+lock trips. Renamed dependencies and imported attributes work too:
+
+```rust
+#[tripline::locked_signature(
+    reason = "Callers rely on this API",
+    see = "docs/architecture.md",
+)]
+pub fn answer() -> u32 {
+    42
+}
+```
+
+After reviewing the change, run `cargo tripline update --human-confirmed`. This
+writes the workspace's `tripline.lock`, even when run from a member crate, and
+never rewrites Rust source. Commit `tripline.lock` alongside the annotations:
+
+```toml
+# Managed by cargo-tripline. Do not edit manually.
+"my-crate::answer#sig" = "7c1e4a90b2f3d812"
+```
+
+Keys use the Cargo package name and item name, with `#sig` appended for
+signature locks. If items in the same package share a name, give each a distinct
+`id = "module::item"`.
+
+`update` checks every target in the workspace, as `cargo check --workspace
+--all-targets` does, and records the fingerprints of the locks that compile. It
+lists each change: new and changed fingerprints, and removed entries for locks
+whose attribute is gone from the source. If Cargo reports any other error, the
+lockfile stays as it was; warnings are fine.
+
+Locks behind features or platforms keep their entries when a build doesn't
+compile them, and are checked in every build that does. To record or update
+their fingerprints, pass Cargo arguments after `--`:
+
+```sh
+cargo tripline update --human-confirmed -- --features fast
+```
+
+`update` and `verify` warn about locks that have no entry yet because no update
+compiled them, such as a Windows-only lock on Linux.
+
+## What a lock covers
+
+A fingerprint covers the item's tokens and the attribute's `id`, `reason` and
+`see`, so editing a reason also needs a reviewed update. Comments and line
+breaks don't matter, but spacing between adjacent punctuation does: `> >` and
+`>>` are different tokens. Run rustfmt before `update`.
+
+`locked_signature` ignores the function body and works on free functions and
+methods with bodies. Use `locked` on a test, function, type, trait, module,
+`impl` block, constant or static, including associated constants. To lock a
+declaration without a body, lock the enclosing trait or `extern` block; to lock
+an associated type, lock the enclosing `impl` block.
+
+A crate built from a package, such as one from a registry or `cargo vendor`,
+skips its locks unless the package includes its `tripline.lock`. Its authors
+already checked them, and a workspace lockfile isn't part of a member's package.
+
+## Verify in CI
+
+```sh
+cargo tripline verify main
+```
+
+`verify` fails if:
+
+- `tripline.lock` differs from the one at the given Git revision (default:
+  `HEAD`). It lists added, removed and changed entries. It reads the
+  repository with gix, so it doesn't need a `git` executable.
+- `cargo check --workspace --all-targets` fails, which includes changes to
+  locked items.
+- An entry in `tripline.lock` has no lock in the source anymore: its
+  attribute, item or file was removed, or no `mod` declaration or target
+  includes its file. Plain `cargo test` still passes in these cases.
+
+A lock is in the source if a build compiles it, or if its attribute is in a file
+that a target's root file reaches through `mod` declarations, whatever their
+`cfg`. So locks behind features or platforms count even when this build doesn't
+enable them. Pass the same Cargo arguments as for `update` to also check their
+fingerprints.
+
+In CI, use a base revision that's available in the checkout. Each run rechecks
+the crates that contain locks, so that it sees every lock.
+
+When a lock is missing, whether it is no longer in the source or its entry was
+removed from `tripline.lock`, `verify` finds it in the base revision's source
+and says what is there now:
+
+```
+tripline.lock: `demo::rejects_garbage` is no longer in the source
+  main:src/lib.rs:6: was #[tripline::locked] on `fn rejects_garbage`
+  src/lib.rs:7: `fn rejects_garbage` has no lock attribute now
+```
+
+It parses the Rust files and computes each lock's key as the macros do, so it
+finds the right item even if the key is an `id` or another item has the same
+name. Locks generated by macros, `include!` or build scripts aren't in the
+source: they count only when a build compiles them, and for those `verify`
+only names the key.
+
+Tripline is a review guardrail, not an authorization or tamper-proof mechanism.
+The confirmation flag is an acknowledgment, not proof of human approval.
+Tripline checks that locks stay in the source and that locked items are
+unchanged where they compile. It doesn't report a lock disabled by a `cfg`
+that is never true, such as `#[cfg(any())]` or `#[cfg(false)]`, or a locked
+test that no longer runs because of `test = false` or `harness = false` in
+`Cargo.toml`. Protect `tripline.lock` and Cargo manifests with your normal code
+review or ownership rules.
+
+## Development
+
+```sh
+nix develop   # or `direnv allow`
+cargo test --workspace
 ```
