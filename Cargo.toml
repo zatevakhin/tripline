@@ -1,5 +1,5 @@
 [workspace]
-members = ["tripline-core"]
+members = ["tripline", "tripline-core"]
 resolver = "2"
 
 [workspace.package]
@@ -8,4 +8,8 @@ edition = "2021"
 
 [workspace.dependencies]
 proc-macro2 = "1"
+quote = "1"
 syn = "2"
+toml = "1"
+# The macros and the CLI must compute lock keys the same way.
+tripline-core = { path = "tripline-core", version = "=0.1.0" }

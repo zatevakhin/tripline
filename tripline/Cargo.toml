@@ -1,0 +1,16 @@
+[package]
+name = "tripline"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.85"
+description = "Compile-time fingerprints for Rust items and function signatures"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn = { workspace = true, features = ["full"] }
+toml.workspace = true
+tripline-core.workspace = true
