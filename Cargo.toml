@@ -1,5 +1,5 @@
 [workspace]
-members = ["tripline", "tripline-core"]
+members = ["tripline", "tripline-core", "cargo-tripline"]
 resolver = "2"
 
 [workspace.package]

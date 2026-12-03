@@ -1,0 +1,58 @@
+mod git;
+mod locate;
+mod update;
+mod verify;
+mod workspace;
+
+use clap::{Parser, Subcommand};
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(name = "cargo", bin_name = "cargo")]
+enum CargoCli {
+    /// Manage Tripline locks on Rust items.
+    Tripline {
+        #[command(subcommand)]
+        command: Cmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Refresh the workspace's tripline.lock without editing Rust source.
+    Update {
+        /// Confirm a human reviewed the change.
+        #[arg(long)]
+        human_confirmed: bool,
+        /// Extra `cargo check` arguments, such as `--all-features`.
+        #[arg(last = true)]
+        cargo_args: Vec<String>,
+    },
+    /// Compare tripline.lock with a Git commit and check that every lock is still in the source.
+    Verify {
+        /// Git revision to compare with the working tree (e.g. main or HEAD~1).
+        #[arg(default_value = "HEAD")]
+        base: String,
+        /// Extra `cargo check` arguments, such as `--all-features`.
+        #[arg(last = true)]
+        cargo_args: Vec<String>,
+    },
+}
+
+fn main() -> ExitCode {
+    let CargoCli::Tripline { command } = CargoCli::parse();
+    let result = match command {
+        Cmd::Update {
+            human_confirmed,
+            cargo_args,
+        } => update::run(human_confirmed, &cargo_args),
+        Cmd::Verify { base, cargo_args } => verify::run(&base, &cargo_args),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("tripline: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

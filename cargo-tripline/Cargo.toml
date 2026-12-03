@@ -1,0 +1,17 @@
+[package]
+name = "cargo-tripline"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+description = "Cargo subcommand for reviewing Rust Tripline locks"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+gix = { version = "0.91", default-features = false, features = ["sha1", "revision"] }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+quote.workspace = true
+serde_json = "1"
+syn = { workspace = true, features = ["full", "visit"] }
+tempfile = "3"
+toml.workspace = true
+tripline-core.workspace = true
