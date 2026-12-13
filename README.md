@@ -59,10 +59,16 @@ Commit the workspace's `tripline.lock` alongside the annotations. Ordinary build
 use the macros and lockfile, not the CLI. Run `cargo check --all-targets` or
 `cargo test` early: a plain `cargo check` may not compile test-only locks.
 
-## What to protect
+## Choosing what to protect
 
-**Behavior.** If the implementation is free to change, lock a regression test
-instead of the helper. Here the expected key is independent of the upload code.
+Start with two changes: one that should require review and one that should
+remain easy. For example, changing where existing avatars are stored needs a
+migration plan. Rewriting the helper to produce the same keys might not. If
+both changes trip your lock, consider protecting the test instead.
+
+**Behavior.** Lock a regression test when the implementation is free to change.
+Use a known key from an earlier release, not an expected value computed by the
+same helper you're testing.
 
 ```rust
 #[tripline::locked(reason = "Readers must still find avatars uploaded before the migration")]
@@ -96,6 +102,38 @@ pub struct ImageSize {
 #[tripline::locked(reason = "Renaming this cookie signs out existing users")]
 pub const SESSION_COOKIE: &str = "session_id";
 ```
+
+### When the decision spans several functions
+
+A lock on `is_retryable` won't catch a decoder that reclassifies a permanent
+error as transient before the retry policy sees it. Instead of locking every
+caller, test the path from the original error to the retry decision. Include a
+case where the message sounds temporary but the error must stay permanent.
+Lock that test if changing the expectation needs review, and run it in CI.
+
+Write the reason in terms of the outcome. "Don't edit `is_retryable`" says
+nothing about the decoder. "Untyped errors must stay permanent even if the
+message says 'try again'; repeating the request can bill the customer twice"
+explains both the rule and what goes wrong.
+
+Keep an implementation lock alongside the test only if editing the implementation
+itself needs review. For each additional lock, ask **what change would go
+unnoticed without it?** If there's no example, leave the item editable.
+
+### Getting advice on locks
+
+Use the optional [Tripline skill](skills/tripline/SKILL.md) to decide whether
+and where a lock would help. For example:
+
+> We need to keep existing avatars readable while we reorganize uploads.
+> Would you lock the helper, the regression test, or neither? Why?
+
+The skill gives advice by default. It only applies locks on request. Suggestions
+about new locks shouldn't interrupt other work.
+
+For agents that use `.agents/skills/`, copy the `skills/tripline/` directory
+there in the project you want to protect. Contributors don't need the skill
+for compiler diagnostics.
 
 ## When a lock trips
 
@@ -224,7 +262,4 @@ uncompiled. Verification doesn't run tests or check that a harness runs them.
 
 ## Development
 
-```sh
-nix develop   # or `direnv allow`
-cargo test --workspace
-```
+Just develop it!
