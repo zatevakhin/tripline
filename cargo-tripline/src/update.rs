@@ -12,7 +12,11 @@ const NOTICE: &str = "Updating tripline.lock requires explicit human confirmatio
 /// Limits the checks needed when failing locks hide the targets that depend on them.
 const MAX_CHECKS: usize = 32;
 
-pub(crate) fn run(human_confirmed: bool, cargo_args: &[String]) -> Result<(), String> {
+pub(crate) fn run(
+    human_confirmed: bool,
+    keys: &[String],
+    cargo_args: &[String],
+) -> Result<(), String> {
     if !human_confirmed {
         return Err(NOTICE.into());
     }
@@ -23,14 +27,33 @@ pub(crate) fn run(human_confirmed: bool, cargo_args: &[String]) -> Result<(), St
         Some(source) => workspace::parse_locks(&path.display().to_string(), source)?,
         None => Locks::new(),
     };
-    let mut new = refresh(&path, &old, cargo_args)?;
+    let mut proposed = refresh(&path, &old, cargo_args)?;
     let source = locate::source_locks(&workspace::targets()?)?;
-    // Keep entries behind features or platforms this build didn't enable.
-    for (key, hash) in &old {
-        if source.contains_key(key) && !new.contains_key(key) {
-            new.insert(key.clone(), hash.clone());
+    for key in keys {
+        if proposed.contains_key(key) {
+            continue;
+        }
+        if source.contains_key(key) {
+            return Err(format!(
+                "`{key}` was not compiled; enable its features or target"
+            ));
+        }
+        // A missing item can be selected to remove its old entry.
+        if !old.contains_key(key) {
+            return Err(format!(
+                "unknown lock `{key}`; use the exact key including the package name"
+            ));
         }
     }
+    // Keep entries behind features or platforms this build didn't enable.
+    for (key, hash) in &old {
+        if source.contains_key(key) && !proposed.contains_key(key) {
+            proposed.insert(key.clone(), hash.clone());
+        }
+    }
+    // Unselected additions are pending, not uncompiled.
+    locate::warn_unaccepted(&source, &proposed, path.parent().unwrap_or(Path::new("")));
+    let new = select_changes(&old, proposed, keys);
     if workspace::read_lockfile(&path)? != original {
         return Err(format!(
             "{} changed during the update; run it again",
@@ -53,12 +76,38 @@ pub(crate) fn run(human_confirmed: bool, cargo_args: &[String]) -> Result<(), St
         changes += 1;
     }
     if changes == 0 {
-        println!("tripline: all locks are up to date.");
+        let scope = if keys.is_empty() { "all" } else { "selected" };
+        println!("tripline: {scope} locks are up to date.");
     } else {
         println!("tripline: wrote {changes} change(s) to {}.", path.display());
     }
-    locate::warn_unaccepted(&source, &new, path.parent().unwrap_or(Path::new("")));
     Ok(())
+}
+
+fn select_changes(old: &Locks, proposed: Locks, keys: &[String]) -> Locks {
+    if keys.is_empty() {
+        return proposed;
+    }
+    let mut new = old.clone();
+    for key in keys {
+        match proposed.get(key) {
+            Some(hash) => {
+                new.insert(key.clone(), hash.clone());
+            }
+            None => {
+                new.remove(key);
+            }
+        }
+    }
+    for (key, hash) in &proposed {
+        if new.get(key) != Some(hash) {
+            eprintln!("pending: `{key}` is new or changed (not selected)");
+        }
+    }
+    for key in new.keys().filter(|key| !proposed.contains_key(*key)) {
+        eprintln!("pending: `{key}` was removed (not selected)");
+    }
+    new
 }
 
 /// Check dependent targets against a private candidate. Failed or interrupted
