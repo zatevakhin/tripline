@@ -68,7 +68,8 @@ pub(crate) fn source_locks(targets: &[Target]) -> Result<BTreeMap<String, Source
                     };
                     if let Some(first) = locks.insert(key.clone(), site) {
                         return Err(format!(
-                            "duplicate lock `{key}` at {}:{} and {}:{}; give each item a distinct `id = \"...\"`",
+                            "ambiguous lock key `{key}`\n  {}:{}\n  {}:{}\n\
+                             Tripline cannot distinguish these items. Give one a distinct `id`, e.g. `id = \"module::item\"`.",
                             first.path.display(), first.line, file.display(), lock.line
                         ));
                     }

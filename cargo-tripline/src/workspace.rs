@@ -197,7 +197,7 @@ pub(crate) fn reports(dir: &Path) -> Result<Locks, String> {
             fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         if locks.insert(key.clone(), hash.to_owned()).is_some() {
             return Err(format!(
-                "`{key}` has different fingerprints in different places; give each item a distinct `id = \"...\"`"
+                "ambiguous lock key `{key}`: different fingerprints were compiled. Give one item a distinct `id`, e.g. `id = \"module::item\"`."
             ));
         }
     }
