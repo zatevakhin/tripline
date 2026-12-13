@@ -21,7 +21,7 @@ use syn::{
     Attribute, Expr, ExprLit, ForeignItem, Ident, ImplItem, Item, ItemImpl, Lit, Meta, Token,
     TraitItem,
 };
-use tripline_core::Args;
+use tripline_core::SourceArgs;
 
 /// A lock attribute in the working tree.
 pub(crate) struct SourceLock {
@@ -427,15 +427,15 @@ impl Visitor<'_> {
         for attr in attrs {
             for (meta, signature_only) in lock_attributes(&attr.meta) {
                 let args = match &meta {
-                    Meta::Path(_) => syn::parse2::<Args>(TokenStream::new()),
-                    Meta::List(list) => syn::parse2::<Args>(list.tokens.clone()),
+                    Meta::Path(_) => syn::parse2::<SourceArgs>(TokenStream::new()),
+                    Meta::List(list) => syn::parse2::<SourceArgs>(list.tokens.clone()),
                     Meta::NameValue(_) => continue,
                 };
                 let attribute = describe_attribute(meta.path(), args.as_ref().ok());
                 // Other attributes don't affect the key, so pass the whole item.
                 let key = args.ok().and_then(|args| {
                     let tokens = tokens.get_or_insert_with(|| item.to_token_stream());
-                    tripline_core::lock(self.package, &args, tokens, signature_only)
+                    tripline_core::lock(self.package, args.id.as_ref(), tokens, signature_only)
                         .ok()
                         .map(|lock| lock.key)
                 });
@@ -547,7 +547,7 @@ fn lock_attributes(meta: &Meta) -> Vec<(Meta, bool)> {
     }
 }
 
-fn describe_attribute(path: &syn::Path, args: Option<&Args>) -> String {
+fn describe_attribute(path: &syn::Path, args: Option<&SourceArgs>) -> String {
     let segments: Vec<_> = path
         .segments
         .iter()

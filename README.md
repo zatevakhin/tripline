@@ -47,9 +47,9 @@ cargo add --path /path/to/tripline/tripline
 `tripline` brings in `tripline-core`, which holds the code both the macros and
 the CLI use to compute lock keys. Don't depend on `tripline-core` directly.
 
-Add the attribute above the item. Both `reason` and `see` are optional. Explain
-why the decision matters, especially when an alternative looks simpler. Use the
-CLI and macros from the same checkout.
+Both attributes require a nonblank `reason = "..."`. Explain why the decision
+matters, especially when an alternative looks simpler. Optionally add `see` to
+point to a design document. Use the CLI and macros from the same checkout.
 
 For the example in a package named `scheduler`, review the test, then record it:
 

@@ -206,14 +206,14 @@ fn update_reaches_every_target_and_prunes_removed_locks() {
 #[tripline::locked(reason = r#"the whole "item""#, see = "design.md")]
 pub fn whole() -> u32 { 42 }
 
-#[tripline::locked]
+#[tripline::locked(reason = "Method is a unit struct in existing code")]
 pub struct Method;
 
 impl Method {
-    #[tripline::locked]
+    #[tripline::locked(reason = "Limit retries to three")]
     pub const LIMIT: u32 = 3;
 
-    #[tripline::locked_signature(id = "dispatch")]
+    #[tripline::locked_signature(id = "dispatch", reason = "Callers rely on generic inputs")]
     pub fn signature<T>(value: T) -> u32 where T: Into<u32> {
         #![allow(unused_variables)]
         #[allow(unused_variables)]
@@ -227,11 +227,11 @@ pub fn caller() -> u32 { whole() + Method::signature(3u32) }
 // Warnings must not stop `update`.
 pub fn noisy() { let unused = 1; }
 
-#[tripline::locked]
+#[tripline::locked(reason = "Preserve the expected sum")]
 #[test]
 fn architecture() { assert_eq!(caller(), 45); }
 "##;
-    let integration_source = "#[tripline::locked]\n#[test]\nfn integration_rule() {\n    assert_eq!(fixture::caller() + fixture::Method::LIMIT, 48);\n}\n";
+    let integration_source = "#[tripline::locked(reason = \"Public API contract\")]\n#[test]\nfn integration_rule() {\n    assert_eq!(fixture::caller() + fixture::Method::LIMIT, 48);\n}\n";
     write(&lib, source);
     write(&integration, integration_source);
 
@@ -297,9 +297,14 @@ fn architecture() { assert_eq!(caller(), 45); }
     let changed_test = assert_failure(&cargo_in(&member, "test"));
     assert!(changed_test.contains("`fixture::architecture` is new or changed"));
     // The attribute's arguments are locked too.
-    write(&lib, &source.replace("design.md", "docs/design.md"));
-    let changed_reason = assert_failure(&cargo_in(&member, "check"));
-    assert!(changed_reason.contains("`fixture::whole` is new or changed"));
+    for changed in [
+        source.replace("design.md", "docs/design.md"),
+        source.replace("the whole", "a different"),
+    ] {
+        write(&lib, &changed);
+        let error = assert_failure(&cargo_in(&member, "check"));
+        assert!(error.contains("`fixture::whole` is new or changed"));
+    }
     write(&lib, source);
     assert_success(&cargo_in(&member, "check"));
 
@@ -379,7 +384,10 @@ fn architecture() { assert_eq!(caller(), 45); }
     // keeping it forever.
     write(
         &integration,
-        &integration_source.replace("#[tripline::locked]\n", ""),
+        &integration_source.replace(
+            "#[tripline::locked(reason = \"Public API contract\")]\n",
+            "",
+        ),
     );
     assert_success(&cargo_in(&member, "check"));
     let pruned = cli(
@@ -412,10 +420,16 @@ fn scoped_updates_leave_unselected_changes_pending_across_targets() {
     let lib = root.join("src/lib.rs");
     let test = root.join("tests/order.rs");
     let lockfile = root.join("tripline.lock");
-    write(&lib, "#[tripline::locked_signature] pub fn count() -> u32 { 3 }\n#[tripline::locked] pub fn obsolete() {}\n");
+    write(
+        &lib,
+        r#"
+#[tripline::locked_signature(reason = "Public count type")] pub fn count() -> u32 { 3 }
+#[tripline::locked(reason = "Legacy entry point")] pub fn obsolete() {}
+"#,
+    );
     write(
         &test,
-        "#[tripline::locked] #[test] fn order() { assert_eq!(scoped::count(), 3); }\n",
+        "#[tripline::locked(reason = \"Expected count\")] #[test] fn order() { assert_eq!(scoped::count(), 3); }\n",
     );
     assert_success(&cli(
         root,
@@ -432,14 +446,14 @@ fn scoped_updates_leave_unselected_changes_pending_across_targets() {
     write(
         &lib,
         r#"
-#[tripline::locked_signature] pub fn count() -> u64 { 4 }
-#[tripline::locked] pub fn added() {}
-#[cfg(feature = "extra")] #[tripline::locked] pub fn extra() {}
+#[tripline::locked_signature(reason = "Public count type")] pub fn count() -> u64 { 4 }
+#[tripline::locked(reason = "New entry point")] pub fn added() {}
+#[cfg(feature = "extra")] #[tripline::locked(reason = "Optional entry point")] pub fn extra() {}
 "#,
     );
     write(
         &test,
-        "#[tripline::locked] #[test] fn order() { assert_eq!(scoped::count(), 4); }\n",
+        "#[tripline::locked(reason = \"Expected count\")] #[test] fn order() { assert_eq!(scoped::count(), 4); }\n",
     );
     let baseline = fs::read(&lockfile).unwrap();
     for args in [&["update"][..], &["update", "--human-confirmed"]] {
@@ -525,9 +539,9 @@ fn identical_signatures_on_different_types_need_distinct_keys() {
     );
     let lib = root.join("src/lib.rs");
     let first =
-        "pub struct A; impl A { #[tripline::locked_signature] pub fn count(&self) -> u32 { 3 } }\n";
+        "pub struct A; impl A { #[tripline::locked_signature(reason = \"Public count type\")] pub fn count(&self) -> u32 { 3 } }\n";
     let second =
-        "pub struct B; impl B { #[tripline::locked_signature] pub fn count(&self) -> u32 { 4 } }\n";
+        "pub struct B; impl B { #[tripline::locked_signature(reason = \"Public count type\")] pub fn count(&self) -> u32 { 4 } }\n";
     write(&lib, first);
     let update = ["update", "twins::count#sig", "--human-confirmed"];
     assert_success(&cli(root, &update));
@@ -550,7 +564,7 @@ fn identical_signatures_on_different_types_need_distinct_keys() {
     }
     assert_eq!(locks(&lockfile), original);
 
-    let distinct = second.replace("locked_signature", "locked_signature(id = \"B::count\")");
+    let distinct = second.replace("locked_signature(", "locked_signature(id = \"B::count\", ");
     write(&lib, &format!("{first}{distinct}"));
     assert_success(&cli(
         root,
@@ -582,11 +596,23 @@ pub struct Unknown;
 #[tripline::locked(id = "bad|id")]
 pub struct Invalid;
 
-#[tripline::locked_signature]
+#[tripline::locked]
+pub struct NoReason;
+
+#[tripline::locked_signature(see = "docs.md")]
+pub fn missing_reason() {}
+
+#[tripline::locked(reason = "")]
+pub struct EmptyReason;
+
+#[tripline::locked_signature(reason = "  \t\n")]
+pub fn blank_reason() {}
+
+#[tripline::locked_signature(reason = "Public API")]
 pub struct NotAFunction {}
 
 pub trait Contract {
-    #[tripline::locked]
+    #[tripline::locked(reason = "Public API")]
     fn call(&self);
 }
 "#,
@@ -598,9 +624,47 @@ pub trait Contract {
         "{errors}"
     );
     assert!(errors.contains("expected a nonempty ID"), "{errors}");
+    assert!(
+        errors.contains("explain the protected decision with `reason = \"...\"`"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("`reason` cannot be empty or whitespace"),
+        "{errors}"
+    );
     assert!(errors.contains("expected `fn`"), "{errors}");
     assert!(errors.contains("lock the enclosing trait"), "{errors}");
     assert!(!dir.path().join("tripline.lock").exists());
+}
+
+#[test]
+fn older_locks_without_reasons_remain_visible_to_source_discovery() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    package(root, "legacy", "");
+    let lib = root.join("src/lib.rs");
+    write(
+        &lib,
+        "#[cfg(any())]\n#[tripline::locked(id = \"old\")]\npub fn original() {}\n",
+    );
+    let lockfile = root.join("tripline.lock");
+    write(&lockfile, "\"legacy::old\" = \"1234567890abcdef\"\n");
+    let repo = gix::init(root).unwrap();
+    commit(
+        &repo,
+        tree_of_dir(&repo, root),
+        "before reasons became mandatory",
+    );
+    let error = assert_failure(&cli(root, &["update", "legacy::old", "--human-confirmed"]));
+    assert!(error.contains("`legacy::old` was not compiled"), "{error}");
+    assert!(locks(&lockfile).contains_key("legacy::old"));
+
+    write(&lib, "");
+    let error = assert_failure(&cli(root, &["verify"]));
+    assert!(
+        error.contains("HEAD:src/lib.rs:2: was #[tripline::locked(id = \"old\")]"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -619,7 +683,7 @@ fn verify_compares_the_committed_lockfile_and_finds_removed_locks() {
     let src = root.join("src");
     let lib = src.join("lib.rs");
     let arch = src.join("arch.rs");
-    let lib_source = "mod arch;\n\npub fn answer() -> u32 {\n    42\n}\n\n#[cfg(feature = \"extra\")]\n#[tw::locked]\npub fn extra() {}\n";
+    let lib_source = "mod arch;\n\npub fn answer() -> u32 {\n    42\n}\n\n#[cfg(feature = \"extra\")]\n#[tw::locked(reason = \"Optional entry point\")]\npub fn extra() {}\n";
     let arch_source = "#[tw::locked(reason = \"layering\")]\n#[test]\nfn layering() {\n    assert_eq!(super::answer(), 42);\n}\n";
     write(&lib, lib_source);
     write(&arch, arch_source);
@@ -740,7 +804,7 @@ pub fn rejects_negative() -> bool {
     parse("-1").is_none()
 }
 
-#[cfg_attr(all(), tw::locked)]
+#[cfg_attr(all(), tw::locked(reason = "Stored configuration"))]
 pub struct Config;
 "#;
     let checks_source = r#"pub fn rejects_garbage() -> bool {
@@ -834,7 +898,7 @@ mod tests {
         ),
         // The locked item removed, its lock inside `cfg_attr`.
         (
-            lib_source.replace("#[cfg_attr(all(), tw::locked)]\npub struct Config;\n", ""),
+            lib_source.replace("#[cfg_attr(all(), tw::locked(reason = \"Stored configuration\"))]\npub struct Config;\n", ""),
             [
                 "ws/tripline.lock: `demo::Config` is no longer in the source",
                 "  HEAD:ws/src/lib.rs:15: was #[tw::locked] on `struct Config`",
@@ -921,7 +985,7 @@ fn locks_behind_features_platforms_and_modules_keep_their_entries() {
     let lockfile = root.join("tripline.lock");
     write(
         &src.join("lib.rs"),
-        "#[cfg(feature = \"extra\")]\nmod extra;\n\n#[tripline::locked]\npub fn always() {}\n\n#[cfg(windows)]\n#[tripline::locked_signature]\npub fn windows_only() {}\n",
+        "#[cfg(feature = \"extra\")]\nmod extra;\n\n#[tripline::locked(reason = \"Common entry point\")]\npub fn always() {}\n\n#[cfg(windows)]\n#[tripline::locked_signature(reason = \"Windows API\")]\npub fn windows_only() {}\n",
     );
     // Module files where rustc looks for them: a directory named after a
     // non-mod.rs file, inline modules, and `#[path]`.
@@ -929,15 +993,16 @@ fn locks_behind_features_platforms_and_modules_keep_their_entries() {
         "mod nested;\nmod inline {\n    mod deep;\n}\n#[path = \"custom/place.rs\"]\nmod placed;\n";
     write(&src.join("extra.rs"), extra_source);
     let nested = src.join("extra/nested.rs");
-    let nested_source = "#[tripline::locked]\npub fn nested() -> u32 {\n    1\n}\n";
+    let nested_source =
+        "#[tripline::locked(reason = \"Expected value\")]\npub fn nested() -> u32 {\n    1\n}\n";
     write(&nested, nested_source);
     write(
         &src.join("extra/inline/deep.rs"),
-        "#[cfg_attr(all(), tripline::locked)]\npub fn deep() {}\n",
+        "#[cfg_attr(all(), tripline::locked(reason = \"Nested entry point\"))]\npub fn deep() {}\n",
     );
     write(
         &src.join("custom/place.rs"),
-        "#[tripline::locked(id = \"placed\")]\npub fn place() {}\n",
+        "#[tripline::locked(id = \"placed\", reason = \"Custom module path\")]\npub fn place() {}\n",
     );
 
     let all = cli(
@@ -1053,7 +1118,7 @@ pub mod platform;
     for name in ["platform", "first", "second"] {
         write(
             &src.join(format!("{name}.rs")),
-            &format!("#[tripline::locked] pub fn {name}() {{}}"),
+            &format!("#[tripline::locked(reason = \"Platform entry point\")] pub fn {name}() {{}}"),
         );
     }
     assert_success(&cli(
@@ -1113,7 +1178,7 @@ fn packaged_crates_without_a_lockfile_skip_their_locks() {
     let lib = dependency.join("src/lib.rs");
     write(
         &lib,
-        "#[tripline::locked_signature]\npub fn api() -> u32 {\n    1\n}\n",
+        "#[tripline::locked_signature(reason = \"Published API\")]\npub fn api() -> u32 {\n    1\n}\n",
     );
     let app = dir.path().join("app");
     package(
@@ -1135,7 +1200,7 @@ fn packaged_crates_without_a_lockfile_skip_their_locks() {
     fs::remove_file(dependency.join("Cargo.toml.orig")).unwrap();
     write(
         &lib,
-        "#[tripline::locked_signature]\npub fn api() -> u32 {\n    2\n}\n",
+        "#[tripline::locked_signature(reason = \"Published API\")]\npub fn api() -> u32 {\n    2\n}\n",
     );
     let errors = assert_failure(&cargo_in(&app, "check"));
     assert!(

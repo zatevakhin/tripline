@@ -14,14 +14,41 @@ use syn::{
     Token, TraitItemConst, TraitItemType, Visibility,
 };
 
-/// The arguments of a lock attribute.
+/// Compiled locks always carry the reason for the protected decision.
 pub struct Args {
     pub id: Option<LitStr>,
-    pub reason: Option<LitStr>,
+    pub reason: LitStr,
     pub see: Option<LitStr>,
 }
 
 impl Parse for Args {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let SourceArgs { id, reason, see } = input.parse()?;
+        let reason = reason.ok_or_else(|| {
+            Error::new(
+                Span::call_site(),
+                "TRIPLINE: explain the protected decision with `reason = \"...\"`",
+            )
+        })?;
+        if reason.value().trim().is_empty() {
+            return Err(Error::new(
+                reason.span(),
+                "TRIPLINE: `reason` cannot be empty or whitespace",
+            ));
+        }
+        Ok(Self { id, reason, see })
+    }
+}
+
+/// The scanner also reads historical and disabled items. A missing reason
+/// must not make an older lock look like a deletion.
+pub struct SourceArgs {
+    pub id: Option<LitStr>,
+    reason: Option<LitStr>,
+    see: Option<LitStr>,
+}
+
+impl Parse for SourceArgs {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let (mut id, mut reason, mut see) = (None, None, None);
         while !input.is_empty() {
@@ -78,7 +105,12 @@ pub struct Lock {
 /// Returns the lock that `#[tripline::locked]` puts on `item` in `package`,
 /// or `#[tripline::locked_signature]` if `signature_only`. Other attributes
 /// on `item` don't affect the result.
-pub fn lock(package: &str, args: &Args, item: &TokenStream, signature_only: bool) -> Result<Lock> {
+pub fn lock(
+    package: &str,
+    id: Option<&LitStr>,
+    item: &TokenStream,
+    signature_only: bool,
+) -> Result<Lock> {
     let function = if signature_only {
         Some(function_parts(item)?)
     } else {
@@ -90,7 +122,7 @@ pub fn lock(package: &str, args: &Args, item: &TokenStream, signature_only: bool
             "TRIPLINE: cannot lock a declaration without a body or value; lock the enclosing trait or extern block instead",
         ));
     }
-    let (name, span) = if let Some(id) = &args.id {
+    let (name, span) = if let Some(id) = id {
         (id.value(), id.span())
     } else {
         let ident = function
@@ -162,9 +194,26 @@ mod tests {
     use super::*;
 
     fn key(args: &str, item: &str, signature_only: bool) -> Result<String> {
-        let args: Args = syn::parse_str(args)?;
+        let args: SourceArgs = syn::parse_str(args)?;
         let item: TokenStream = item.parse().unwrap();
-        lock("demo", &args, &item, signature_only).map(|lock| lock.key)
+        lock("demo", args.id.as_ref(), &item, signature_only).map(|lock| lock.key)
+    }
+
+    #[test]
+    fn compiled_locks_require_a_nonblank_named_reason() {
+        for args in [
+            "",
+            r#"id = "api""#,
+            r#"see = "docs.md""#,
+            r#"reason = """#,
+            r#"reason = " \t\n""#,
+            r#""positional""#,
+            r#"reason = "one", reason = "two""#,
+        ] {
+            assert!(syn::parse_str::<Args>(args).is_err(), "{args}");
+        }
+        let args: Args = syn::parse_str(r#"reason = "Keep old URLs valid""#).unwrap();
+        assert_eq!(args.reason.value(), "Keep old URLs valid");
     }
 
     #[test]
