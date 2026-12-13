@@ -1,7 +1,8 @@
 //! Compile-time review reminders for Rust items and function signatures.
 //!
-//! Fingerprints live in the consumer workspace's `tripline.lock`. A reviewer
-//! initializes or refreshes them with `cargo tripline update --human-confirmed`.
+//! Fingerprints live in the consumer workspace's `tripline.lock`. Preview changes
+//! with `cargo tripline update`, then accept reviewed changes with
+//! `cargo tripline update <KEY>... --human-confirmed`.
 
 use proc_macro::TokenStream;
 use proc_macro2::{Delimiter, Group, Spacing, Span, TokenStream as Tokens, TokenTree};

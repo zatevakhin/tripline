@@ -19,9 +19,9 @@ enum CargoCli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Refresh the workspace's tripline.lock without editing Rust source.
+    /// Preview pending changes or update explicitly selected locks with --human-confirmed.
     Update {
-        /// Exact lock keys (e.g. demo::order or demo::parse#sig). Omit to update all.
+        /// Exact lock keys (e.g. demo::order or demo::parse#sig). No keys means preview only.
         #[arg(value_name = "KEY")]
         keys: Vec<String>,
         /// Confirm a human approved the selected changes.
