@@ -554,14 +554,23 @@ fn identical_signatures_on_different_types_need_distinct_keys() {
     for args in [&update[..], &["verify"]] {
         let error = assert_failure(&cli(root, args));
         assert!(
-            error.contains("duplicate lock `twins::count#sig`"),
+            error.contains("ambiguous lock key `twins::count#sig`"),
             "{error}"
         );
+        assert!(error.contains("Give one a distinct `id`"), "{error}");
         assert!(
             error.contains("lib.rs:1") && error.contains("lib.rs:2"),
             "{error}"
         );
     }
+    let changed = second.replace("Public count type", "Reader count type");
+    write(&lib, &format!("{first}{changed}"));
+    let error = assert_failure(&cli(root, &["update"]));
+    assert!(
+        error.contains("ambiguous lock key `twins::count#sig`"),
+        "{error}"
+    );
+    assert!(error.contains("Give one item a distinct `id`"), "{error}");
     assert_eq!(locks(&lockfile), original);
 
     let distinct = second.replace("locked_signature(", "locked_signature(id = \"B::count\", ");

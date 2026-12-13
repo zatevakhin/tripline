@@ -79,10 +79,11 @@ cargo tripline update
 cargo tripline update scheduler::equal_priority_is_fifo 'scheduler::submit#sig' --human-confirmed
 ```
 
-Use exact keys: the Cargo package name, `::`, the item's `id` or name, and `#sig`
-for signature locks. Give items with the same name distinct `id = "module::item"`
-values. `update` and `verify` reject duplicate keys at separate source sites,
-even when signatures are identical.
+Use exact keys: the Cargo package name, `::`, the item name and, for signature
+locks, `#sig`. The enclosing type and module aren't part of the key. If
+`Reader::new` and `Writer::new` collide, leave one alone and add
+`id = "Writer::new"` to the other. The ID replaces the inferred item name.
+You also need an ID for an unnamed item such as an `impl` block.
 
 `update` checks all workspace targets against a temporary candidate before
 replacing the workspace lockfile. It never rewrites Rust source. Selecting a
