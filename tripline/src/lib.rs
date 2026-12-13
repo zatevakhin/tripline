@@ -76,10 +76,12 @@ fn fingerprint(tokens: Tokens, args: &Args) -> String {
     let mut hash = Fnv::new();
     walk(&mut hash, tokens);
     // The arguments belong to the lock, so editing a reason also needs review.
-    for (tag, value) in [(b'i', &args.id), (b'r', &args.reason), (b's', &args.see)] {
-        if let Some(value) = value {
-            hash.text(tag, &value.value());
-        }
+    if let Some(id) = &args.id {
+        hash.text(b'i', &id.value());
+    }
+    hash.text(b'r', &args.reason.value());
+    if let Some(see) = &args.see {
+        hash.text(b's', &see.value());
     }
     hash.hex()
 }
@@ -195,7 +197,7 @@ fn expand_locked(args: Args, item: &Tokens, signature_only: bool) -> Result<Toke
         key,
         span,
         function,
-    } = tripline_core::lock(&package, &args, item, signature_only)?;
+    } = tripline_core::lock(&package, args.id.as_ref(), item, signature_only)?;
     let label = if signature_only {
         "locked_signature"
     } else {
@@ -244,9 +246,10 @@ fn expand_locked(args: Args, item: &Tokens, signature_only: bool) -> Result<Toke
         } else {
             format!("TRIPLINE ({label}): protected item `{key}` is new or changed.")
         };
-        if let Some(reason) = args.reason {
-            message.push_str(&format!("\nReason (current source): {}", reason.value()));
-        }
+        message.push_str(&format!(
+            "\nReason (current source): {}",
+            args.reason.value()
+        ));
         if let Some(see) = args.see {
             message.push_str(&format!("\nSee: {}", see.value()));
         }
@@ -329,7 +332,7 @@ fn expand(attr: TokenStream, item: TokenStream, signature_only: bool) -> TokenSt
 }
 
 /// Fingerprints the entire annotated item, including its body, and the
-/// attribute's arguments.
+/// attribute's arguments. Supply `reason = "..."` to explain the decision.
 #[proc_macro_attribute]
 pub fn locked(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand(attr, item, false)
@@ -337,7 +340,7 @@ pub fn locked(attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Fingerprints a function's declaration, including visibility, generics and
 /// `where` clause, and the attribute's arguments, while allowing changes to
-/// its body.
+/// its body. Supply `reason = "..."` to explain the decision.
 #[proc_macro_attribute]
 pub fn locked_signature(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand(attr, item, true)
