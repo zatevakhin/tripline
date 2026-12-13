@@ -241,10 +241,16 @@ fn architecture() { assert_eq!(caller(), 45); }
 
     let blocked = assert_failure(&cargo_in(&member, "check"));
     assert!(blocked.contains("[AI AGENT NOTICE]"));
-    assert!(
-        blocked.contains("Reason: the whole \"item\" See: design.md"),
-        "{blocked}"
-    );
+    for message in [
+        "protected item `fixture::whole`",
+        "Reason (current source): the whole \"item\"",
+        "See: design.md",
+        "Review the original decision",
+        "user or approved specification explicitly authorizes",
+        "ask for clarification",
+    ] {
+        assert!(blocked.contains(message), "expected {message} in {blocked}");
+    }
     assert!(!blocked.contains("TRIPLINE_UPDATE|"));
 
     // A single run also reaches the integration test, which only compiles
