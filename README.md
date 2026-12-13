@@ -72,11 +72,11 @@ or approved specification explicitly calls for that change, update just those
 locks. Otherwise keep the contract intact or ask for clarification.
 
 ```sh
+# Preview new, modified and removed locks without writing tripline.lock.
+cargo tripline update
+
 # Accept two reviewed changes, including a signature.
 cargo tripline update scheduler::equal_priority_is_fifo 'scheduler::submit#sig' --human-confirmed
-
-# Accept all changes, including removals, after reviewing the entire workspace.
-cargo tripline update --human-confirmed
 ```
 
 Use exact keys: the Cargo package name, `::`, the item's `id` or name, and `#sig`
@@ -92,7 +92,8 @@ the lockfile untouched. Warnings are fine.
 
 A scoped update can succeed with **pending** changes. Unselected additions,
 edits and removals are listed but not accepted. Builds can still fail until you
-resolve them. Omitting keys updates all compiled locks and prunes missing ones.
+resolve them. Without keys, `update` only previews changes, even with
+`--human-confirmed`. There is no blanket approval.
 
 Locks behind features or platforms keep their entries when a build doesn't
 compile them, and are checked in every build that does. To record or update

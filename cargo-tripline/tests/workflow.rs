@@ -235,7 +235,12 @@ fn architecture() { assert_eq!(caller(), 45); }
     write(&lib, source);
     write(&integration, integration_source);
 
-    let denied = assert_failure(&cli(&member, &["update"]));
+    let preview = cli(&member, &["update"]);
+    assert_success(&preview);
+    assert!(stdout(&preview).contains("new       fixture::integration_rule"));
+    assert!(!lockfile.exists());
+
+    let denied = assert_failure(&cli(&member, &["update", "fixture::whole"]));
     assert!(denied.contains("requires explicit human confirmation"));
     assert!(!lockfile.exists());
 
@@ -255,7 +260,19 @@ fn architecture() { assert_eq!(caller(), 45); }
 
     // A single run also reaches the integration test, which only compiles
     // once the library's locks are recorded.
-    let updated = cli(&member, &["update", "--human-confirmed"]);
+    let updated = cli(
+        &member,
+        &[
+            "update",
+            "--human-confirmed",
+            "fixture::LIMIT",
+            "fixture::Method",
+            "fixture::architecture",
+            "fixture::dispatch#sig",
+            "fixture::integration_rule",
+            "fixture::whole",
+        ],
+    );
     assert_success(&updated);
     assert!(stdout(&updated).contains("updated fixture::integration_rule = "));
     assert!(!member.join("tripline.lock").exists());
@@ -294,7 +311,10 @@ fn architecture() { assert_eq!(caller(), 45); }
     );
     let tampered = assert_failure(&cargo_in(&member, "check"));
     assert!(tampered.contains("`fixture::whole` is new or changed"));
-    assert_success(&cli(&member, &["update", "--human-confirmed"]));
+    assert_success(&cli(
+        &member,
+        &["update", "fixture::whole", "--human-confirmed"],
+    ));
     assert_eq!(fs::read_to_string(&lockfile).unwrap(), locked);
 
     let body_change = source
@@ -305,9 +325,9 @@ fn architecture() { assert_eq!(caller(), 45); }
         );
     write(&lib, &body_change);
     assert_success(&cargo_in(&member, "check"));
-    let current = cli(&member, &["update", "--human-confirmed"]);
+    let current = cli(&member, &["update"]);
     assert_success(&current);
-    assert!(stdout(&current).contains("all locks are up to date"));
+    assert!(stdout(&current).contains("no pending changes"));
 
     let changed = body_change
         .replace("42 }", "43 }")
@@ -321,7 +341,13 @@ fn architecture() { assert_eq!(caller(), 45); }
         &lib,
         &format!("{changed}\nconst BROKEN: u32 = \"wrong type\";"),
     );
-    let mixed = assert_failure(&cli(&member, &["update", "--human-confirmed"]));
+    let accept = [
+        "update",
+        "fixture::whole",
+        "fixture::dispatch#sig",
+        "--human-confirmed",
+    ];
+    let mixed = assert_failure(&cli(&member, &accept));
     assert!(mixed.contains("mismatched types"));
     assert_eq!(fs::read_to_string(&lockfile).unwrap(), locked);
 
@@ -339,12 +365,12 @@ fn architecture() { assert_eq!(caller(), 45); }
         &other.join("build.rs"),
         "fn main() { panic!(\"broken build script\"); }",
     );
-    let mixed = assert_failure(&cli(root, &["update", "--human-confirmed"]));
+    let mixed = assert_failure(&cli(root, &accept));
     assert!(mixed.contains("broken build script"), "{mixed}");
     assert_eq!(fs::read_to_string(&lockfile).unwrap(), locked);
 
     write(&other.join("build.rs"), "fn main() {}");
-    assert_success(&cli(root, &["update", "--human-confirmed"]));
+    assert_success(&cli(root, &accept));
     assert_eq!(fs::read_to_string(&lib).unwrap(), changed);
     assert_ne!(fs::read_to_string(&lockfile).unwrap(), locked);
     assert_success(&cargo_in(&member, "check"));
@@ -356,7 +382,10 @@ fn architecture() { assert_eq!(caller(), 45); }
         &integration_source.replace("#[tripline::locked]\n", ""),
     );
     assert_success(&cargo_in(&member, "check"));
-    let pruned = cli(&member, &["update", "--human-confirmed"]);
+    let pruned = cli(
+        &member,
+        &["update", "fixture::integration_rule", "--human-confirmed"],
+    );
     assert_success(&pruned);
     assert!(
         stdout(&pruned)
@@ -388,7 +417,16 @@ fn scoped_updates_leave_unselected_changes_pending_across_targets() {
         &test,
         "#[tripline::locked] #[test] fn order() { assert_eq!(scoped::count(), 3); }\n",
     );
-    assert_success(&cli(root, &["update", "--human-confirmed"]));
+    assert_success(&cli(
+        root,
+        &[
+            "update",
+            "scoped::order",
+            "scoped::count#sig",
+            "scoped::obsolete",
+            "--human-confirmed",
+        ],
+    ));
     let original = locks(&lockfile);
 
     write(
@@ -403,6 +441,22 @@ fn scoped_updates_leave_unselected_changes_pending_across_targets() {
         &test,
         "#[tripline::locked] #[test] fn order() { assert_eq!(scoped::count(), 4); }\n",
     );
+    let baseline = fs::read(&lockfile).unwrap();
+    for args in [&["update"][..], &["update", "--human-confirmed"]] {
+        let preview = cli(root, args);
+        assert_success(&preview);
+        assert_lines(
+            &stdout(&preview),
+            &[
+                "Pending changes:",
+                "  new       scoped::added",
+                "  modified  scoped::count#sig",
+                "  modified  scoped::order",
+                "  removed   scoped::obsolete",
+            ],
+        );
+        assert_eq!(fs::read(&lockfile).unwrap(), baseline);
+    }
     assert_failure(&cli(root, &["update", "scoped::order"]));
     for (key, message) in [
         ("scoped::typo", "unknown lock"),
@@ -475,7 +529,7 @@ fn identical_signatures_on_different_types_need_distinct_keys() {
     let second =
         "pub struct B; impl B { #[tripline::locked_signature] pub fn count(&self) -> u32 { 4 } }\n";
     write(&lib, first);
-    let update = ["update", "--human-confirmed"];
+    let update = ["update", "twins::count#sig", "--human-confirmed"];
     assert_success(&cli(root, &update));
     let repo = gix::init(root).unwrap();
     commit(&repo, tree_of_dir(&repo, root), "one method");
@@ -498,7 +552,10 @@ fn identical_signatures_on_different_types_need_distinct_keys() {
 
     let distinct = second.replace("locked_signature", "locked_signature(id = \"B::count\")");
     write(&lib, &format!("{first}{distinct}"));
-    assert_success(&cli(root, &update));
+    assert_success(&cli(
+        root,
+        &["update", "twins::B::count#sig", "--human-confirmed"],
+    ));
     assert_eq!(locks(&lockfile).len(), 2);
 }
 
@@ -534,7 +591,7 @@ pub trait Contract {
 }
 "#,
     );
-    let errors = assert_failure(&cli(dir.path(), &["update", "--human-confirmed"]));
+    let errors = assert_failure(&cli(dir.path(), &["update"]));
     assert!(errors.contains("duplicate `id`"), "{errors}");
     assert!(
         errors.contains("expected `id`, `reason`, or `see`"),
@@ -571,7 +628,15 @@ fn verify_compares_the_committed_lockfile_and_finds_removed_locks() {
     let not_repo = assert_failure(&cli(root, &["verify"]));
     assert!(not_repo.contains("not in a Git repository"), "{not_repo}");
 
-    assert_success(&cli(root, &["update", "--human-confirmed"]));
+    assert_success(&cli(
+        root,
+        &[
+            "update",
+            "verified::layering",
+            "verified::extra",
+            "--human-confirmed",
+        ],
+    ));
     let locked = fs::read_to_string(&lockfile).unwrap();
     let repo = gix::init(root).unwrap();
     commit(&repo, tree_of_files(&repo, &[]), "empty");
@@ -693,7 +758,17 @@ mod tests {
 "#;
     write(&lib, lib_source);
     write(&checks, checks_source);
-    assert_success(&cli(&ws, &["update", "--human-confirmed"]));
+    assert_success(&cli(
+        &ws,
+        &[
+            "update",
+            "demo::parse#sig",
+            "demo::no-negative",
+            "demo::Config",
+            "demo::rejects_garbage",
+            "--human-confirmed",
+        ],
+    ));
     let locked = fs::read_to_string(&lockfile).unwrap();
     let repo = gix::init(root).unwrap();
     commit(&repo, tree_of_dir(&repo, root), "workspace");
@@ -716,7 +791,10 @@ mod tests {
         ],
     );
     // After an update, the removed entry gets the same explanation.
-    let updated = cli(&ws, &["update", "--human-confirmed"]);
+    let updated = cli(
+        &ws,
+        &["update", "demo::rejects_garbage", "--human-confirmed"],
+    );
     assert_success(&updated);
     assert!(stdout(&updated)
         .contains("removed demo::rejects_garbage (its lock is no longer in the source)"));
@@ -788,7 +866,15 @@ mod tests {
         &lib,
         &lib_source.replace("id = \"no-negative\"", "id = \"non-negative\""),
     );
-    assert_success(&cli(&ws, &["update", "--human-confirmed"]));
+    assert_success(&cli(
+        &ws,
+        &[
+            "update",
+            "demo::no-negative",
+            "demo::non-negative",
+            "--human-confirmed",
+        ],
+    ));
     assert_lines(
         &assert_failure(&cli(&ws, &["verify"])),
         &[
@@ -856,7 +942,17 @@ fn locks_behind_features_platforms_and_modules_keep_their_entries() {
 
     let all = cli(
         root,
-        &["update", "--human-confirmed", "--", "--features", "extra"],
+        &[
+            "update",
+            "gated::always",
+            "gated::deep",
+            "gated::nested",
+            "gated::placed",
+            "--human-confirmed",
+            "--",
+            "--features",
+            "extra",
+        ],
     );
     assert_success(&all);
     let unaccepted = "warning: src/lib.rs:8: `gated::windows_only#sig` has no entry in tripline.lock yet, because no update compiled it";
@@ -876,9 +972,9 @@ fn locks_behind_features_platforms_and_modules_keep_their_entries() {
     );
 
     // Without the feature, the gated locks aren't compiled but keep their entries.
-    let default = cli(root, &["update", "--human-confirmed"]);
+    let default = cli(root, &["update", "gated::always", "--human-confirmed"]);
     assert_success(&default);
-    assert!(stdout(&default).contains("all locks are up to date"));
+    assert!(stdout(&default).contains("selected locks are up to date"));
     assert_eq!(fs::read_to_string(&lockfile).unwrap(), locked);
     let repo = gix::init(root).unwrap();
     commit(&repo, tree_of_dir(&repo, root), "locks");
@@ -924,7 +1020,7 @@ fn locks_behind_features_platforms_and_modules_keep_their_entries() {
             "  src/extra/nested.rs:1: the lock is still there, but no target or `mod` declaration includes this file",
         ],
     );
-    let pruned = cli(root, &["update", "--human-confirmed"]);
+    let pruned = cli(root, &["update", "gated::nested", "--human-confirmed"]);
     assert_success(&pruned);
     assert!(
         stdout(&pruned).contains("removed gated::nested (its lock is no longer in the source)"),
@@ -960,12 +1056,21 @@ pub mod platform;
             &format!("#[tripline::locked] pub fn {name}() {{}}"),
         );
     }
-    let update = ["update", "--human-confirmed"];
-    assert_success(&cli(root, &update));
-    for feature in ["a", "b"] {
+    assert_success(&cli(
+        root,
+        &["update", "paths::platform", "--human-confirmed"],
+    ));
+    for (feature, key) in [("a", "paths::first"), ("b", "paths::second")] {
         assert_success(&cli(
             root,
-            &["update", "--human-confirmed", "--", "--features", feature],
+            &[
+                "update",
+                key,
+                "--human-confirmed",
+                "--",
+                "--features",
+                feature,
+            ],
         ));
     }
     let lockfile = root.join("tripline.lock");
@@ -980,7 +1085,15 @@ pub mod platform;
         &src.join("lib.rs"),
         "#[path = \"first.rs\"] pub mod platform;\n",
     );
-    assert_success(&cli(root, &update));
+    assert_success(&cli(
+        root,
+        &[
+            "update",
+            "paths::platform",
+            "paths::second",
+            "--human-confirmed",
+        ],
+    ));
     assert_eq!(locks(&lockfile).len(), 1);
     assert!(locks(&lockfile).contains_key("paths::first"));
 }

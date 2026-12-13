@@ -17,7 +17,7 @@ pub(crate) fn run(
     keys: &[String],
     cargo_args: &[String],
 ) -> Result<(), String> {
-    if !human_confirmed {
+    if !keys.is_empty() && !human_confirmed {
         return Err(NOTICE.into());
     }
 
@@ -53,15 +53,31 @@ pub(crate) fn run(
     }
     // Unselected additions are pending, not uncompiled.
     locate::warn_unaccepted(&source, &proposed, path.parent().unwrap_or(Path::new("")));
-    let new = select_changes(&old, proposed, keys);
     if workspace::read_lockfile(&path)? != original {
         return Err(format!(
             "{} changed during the update; run it again",
             path.display()
         ));
     }
+    if keys.is_empty() {
+        if old == proposed {
+            println!("tripline: no pending changes.");
+        } else {
+            println!("Pending changes:");
+            for (key, kind) in pending(&old, &proposed) {
+                println!("  {kind:8}  {key}");
+            }
+            println!("tripline: no keys selected; tripline.lock unchanged. Specify the keys to update after review.");
+        }
+        return Ok(());
+    }
+
+    let new = select_changes(&old, &proposed, keys);
     if new != old {
         write_locks(&path, &new)?;
+    }
+    for (key, kind) in pending(&new, &proposed) {
+        eprintln!("pending: `{key}` {kind} (not selected)");
     }
 
     let mut changes = 0;
@@ -76,18 +92,32 @@ pub(crate) fn run(
         changes += 1;
     }
     if changes == 0 {
-        let scope = if keys.is_empty() { "all" } else { "selected" };
-        println!("tripline: {scope} locks are up to date.");
+        println!("tripline: selected locks are up to date.");
     } else {
         println!("tripline: wrote {changes} change(s) to {}.", path.display());
     }
     Ok(())
 }
 
-fn select_changes(old: &Locks, proposed: Locks, keys: &[String]) -> Locks {
-    if keys.is_empty() {
-        return proposed;
-    }
+fn pending<'a>(
+    accepted: &'a Locks,
+    proposed: &'a Locks,
+) -> impl Iterator<Item = (&'a String, &'static str)> {
+    let changed = proposed
+        .iter()
+        .filter_map(|(key, hash)| match accepted.get(key) {
+            None => Some((key, "new")),
+            Some(old) if old != hash => Some((key, "modified")),
+            _ => None,
+        });
+    let removed = accepted
+        .keys()
+        .filter(|key| !proposed.contains_key(*key))
+        .map(|key| (key, "removed"));
+    changed.chain(removed)
+}
+
+fn select_changes(old: &Locks, proposed: &Locks, keys: &[String]) -> Locks {
     let mut new = old.clone();
     for key in keys {
         match proposed.get(key) {
@@ -98,14 +128,6 @@ fn select_changes(old: &Locks, proposed: Locks, keys: &[String]) -> Locks {
                 new.remove(key);
             }
         }
-    }
-    for (key, hash) in &proposed {
-        if new.get(key) != Some(hash) {
-            eprintln!("pending: `{key}` is new or changed (not selected)");
-        }
-    }
-    for key in new.keys().filter(|key| !proposed.contains_key(*key)) {
-        eprintln!("pending: `{key}` was removed (not selected)");
     }
     new
 }
