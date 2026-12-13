@@ -536,7 +536,17 @@ fn verify_compares_the_committed_lockfile_and_finds_removed_locks() {
     assert_success(&cli(root, &["verify"]));
 
     // A lock behind a feature this build doesn't enable is still in the source.
-    assert_success(&cli(root, &["verify", "--", "--no-default-features"]));
+    let gated = cli(root, &["verify", "--", "--no-default-features"]);
+    assert_success(&gated);
+    assert!(stderr(&gated).contains("`verified::extra` is present but not compiled"));
+    assert!(stdout(&gated).contains("1 verified, 1 present but not compiled, 0 missing"));
+
+    // A compile failure is not evidence that a protected item changed.
+    write(&lib, &format!("{lib_source}\nconst BROKEN: u32 = false;\n"));
+    let error = assert_failure(&cli(root, &["verify"]));
+    assert!(error.contains("mismatched types"), "{error}");
+    assert!(error.contains("verification incomplete"), "{error}");
+    assert!(!error.contains("locks changed"), "{error}");
 }
 
 #[test]
@@ -801,6 +811,10 @@ fn locks_behind_features_platforms_and_modules_keep_their_entries() {
         "{changed}"
     );
     write(&nested, nested_source);
+
+    let enabled = cli(root, &["verify", "--", "--features", "extra"]);
+    assert_success(&enabled);
+    assert!(stdout(&enabled).contains("4 verified, 0 present but not compiled, 0 missing"));
 
     // A file that no `mod` declares is no longer in the source.
     write(
