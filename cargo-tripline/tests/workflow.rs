@@ -825,6 +825,58 @@ fn locks_behind_features_platforms_and_modules_keep_their_entries() {
 }
 
 #[test]
+fn conditional_module_paths_keep_the_default_and_all_alternatives() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    package(
+        root,
+        "paths",
+        &format!(
+            "[dependencies]\ntripline = {{ path = {} }}\n[features]\na = []\nb = []\n",
+            tripline_path()
+        ),
+    );
+    let src = root.join("src");
+    write(
+        &src.join("lib.rs"),
+        r#"
+#[cfg_attr(feature = "a", path = "first.rs")]
+#[cfg_attr(not(feature = "a"), cfg_attr(feature = "b", path = "second.rs"))]
+pub mod platform;
+"#,
+    );
+    for name in ["platform", "first", "second"] {
+        write(
+            &src.join(format!("{name}.rs")),
+            &format!("#[tripline::locked] pub fn {name}() {{}}"),
+        );
+    }
+    let update = ["update", "--human-confirmed"];
+    assert_success(&cli(root, &update));
+    for feature in ["a", "b"] {
+        assert_success(&cli(
+            root,
+            &["update", "--human-confirmed", "--", "--features", feature],
+        ));
+    }
+    let lockfile = root.join("tripline.lock");
+    assert_eq!(locks(&lockfile).len(), 3);
+    let repo = gix::init(root).unwrap();
+    commit(&repo, tree_of_dir(&repo, root), "all paths");
+    assert_success(&cli(root, &["verify"]));
+    assert_success(&cli(root, &["verify", "--", "--features", "a"]));
+
+    // An unconditional replacement really does disconnect the other files.
+    write(
+        &src.join("lib.rs"),
+        "#[path = \"first.rs\"] pub mod platform;\n",
+    );
+    assert_success(&cli(root, &update));
+    assert_eq!(locks(&lockfile).len(), 1);
+    assert!(locks(&lockfile).contains_key("paths::first"));
+}
+
+#[test]
 fn packaged_crates_without_a_lockfile_skip_their_locks() {
     let dir = tempdir().unwrap();
     let dependency = dir.path().join("dependency");

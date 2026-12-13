@@ -372,27 +372,40 @@ fn parse(source: &[u8], package: &str) -> Result<Parsed, String> {
     })
 }
 
-/// Returns the file a `#[path = "..."]` attribute names, also inside `cfg_attr`.
-fn path_attribute(attrs: &[Attribute]) -> Option<String> {
-    fn find(meta: &Meta) -> Option<String> {
+/// A conditional `path` leaves the default module file reachable in other builds.
+/// Only an unconditional `path` rules out the default (`None`).
+fn module_paths(attrs: &[Attribute]) -> Vec<Option<String>> {
+    fn collect(meta: &Meta, paths: &mut Vec<Option<String>>) {
         match meta {
-            Meta::NameValue(pair) if pair.path.is_ident("path") => match &pair.value {
-                Expr::Lit(ExprLit {
+            Meta::NameValue(pair) if pair.path.is_ident("path") => {
+                if let Expr::Lit(ExprLit {
                     lit: Lit::Str(path),
                     ..
-                }) => Some(path.value()),
-                _ => None,
-            },
-            Meta::List(list) if list.path.is_ident("cfg_attr") => list
-                .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-                .ok()?
-                .iter()
-                .skip(1)
-                .find_map(find),
-            _ => None,
+                }) = &pair.value
+                {
+                    paths.push(Some(path.value()));
+                }
+            }
+            Meta::List(list) if list.path.is_ident("cfg_attr") => {
+                if let Ok(metas) =
+                    list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                {
+                    for nested in metas.iter().skip(1) {
+                        collect(nested, paths);
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    attrs.iter().find_map(|attr| find(&attr.meta))
+    let mut paths = Vec::new();
+    for attr in attrs {
+        collect(&attr.meta, &mut paths);
+    }
+    if !attrs.iter().any(|attr| attr.path().is_ident("path")) {
+        paths.push(None);
+    }
+    paths
 }
 
 /// An item's attributes, and its description with the span of its name.
@@ -476,11 +489,13 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                 self.inline.push(name);
                 inline = true;
             } else {
-                self.modules.push(ModuleFile {
-                    inline: self.inline.clone(),
-                    name,
-                    path: path_attribute(&module.attrs),
-                });
+                for path in module_paths(&module.attrs) {
+                    self.modules.push(ModuleFile {
+                        inline: self.inline.clone(),
+                        name: name.clone(),
+                        path,
+                    });
+                }
             }
         }
         self.within(scope, |this| visit::visit_item(this, item));
