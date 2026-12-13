@@ -103,7 +103,7 @@ impl Build {
 pub(crate) fn check(
     lockfile: &Path,
     reports: &Path,
-    disclose: bool,
+    candidate: Option<&Path>,
     cargo_args: &[String],
 ) -> Result<Build, String> {
     let mut command = Command::new(cargo());
@@ -119,10 +119,10 @@ pub(crate) fn check(
             "--message-format=json",
         ])
         .args(cargo_args);
-    if disclose {
-        command.env("TRIPLINE_SHOW_HASH", "1");
+    if let Some(path) = candidate {
+        command.env("TRIPLINE_CANDIDATE", path);
     } else {
-        command.env_remove("TRIPLINE_SHOW_HASH");
+        command.env_remove("TRIPLINE_CANDIDATE");
     }
     let output = command
         .output()
@@ -146,7 +146,7 @@ pub(crate) fn check(
         if message.starts_with("aborting due to") {
             continue;
         }
-        if disclose && is_outdated_lock(message) {
+        if candidate.is_some() && is_outdated_lock(message) {
             build.outdated += 1;
         } else {
             build.errors.push(

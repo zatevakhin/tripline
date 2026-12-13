@@ -23,35 +23,23 @@ pub(crate) fn run(human_confirmed: bool, cargo_args: &[String]) -> Result<(), St
         Some(source) => workspace::parse_locks(&path.display().to_string(), source)?,
         None => Locks::new(),
     };
-    let reports = tempfile::tempdir()
-        .map_err(|error| format!("could not create a temporary directory: {error}"))?;
-    let mut lockfile = Lockfile {
-        path: &path,
-        expected: original.clone(),
-    };
-    let result =
-        refresh(&mut lockfile, &old, reports.path(), cargo_args).and_then(|(current, compiled)| {
-            // Keep the entries of locks that weren't compiled but are still in
-            // the source, such as locks behind other features or platforms.
-            let source = locate::source_locks(&workspace::targets()?)?;
-            let mut new = compiled;
-            for (key, hash) in &current {
-                if source.contains_key(key) && !new.contains_key(key) {
-                    new.insert(key.clone(), hash.clone());
-                }
-            }
-            if new != current {
-                lockfile.write(&new)?;
-            }
-            Ok((new, source))
-        });
-    let (new, source) = match result {
-        Ok(result) => result,
-        Err(error) => {
-            lockfile.restore(original.as_deref());
-            return Err(error);
+    let mut new = refresh(&path, &old, cargo_args)?;
+    let source = locate::source_locks(&workspace::targets()?)?;
+    // Keep entries behind features or platforms this build didn't enable.
+    for (key, hash) in &old {
+        if source.contains_key(key) && !new.contains_key(key) {
+            new.insert(key.clone(), hash.clone());
         }
-    };
+    }
+    if workspace::read_lockfile(&path)? != original {
+        return Err(format!(
+            "{} changed during the update; run it again",
+            path.display()
+        ));
+    }
+    if new != old {
+        write_locks(&path, &new)?;
+    }
 
     let mut changes = 0;
     for (key, hash) in &new {
@@ -73,28 +61,29 @@ pub(crate) fn run(human_confirmed: bool, cargo_args: &[String]) -> Result<(), St
     Ok(())
 }
 
-/// Checks until every compiled lock is up to date. Returns the locks now in
-/// the lockfile and the locks Cargo compiled.
-fn refresh(
-    lockfile: &mut Lockfile<'_>,
-    old: &Locks,
-    reports: &Path,
-    cargo_args: &[String],
-) -> Result<(Locks, Locks), String> {
+/// Check dependent targets against a private candidate. Failed or interrupted
+/// checks must never leave partially accepted fingerprints in the workspace.
+fn refresh(path: &Path, old: &Locks, cargo_args: &[String]) -> Result<Locks, String> {
+    let temp = tempfile::tempdir()
+        .map_err(|error| format!("could not create a temporary directory: {error}"))?;
+    let reports = temp.path().join("reports");
+    fs::create_dir(&reports).map_err(|error| format!("{}: {error}", reports.display()))?;
+    let candidate = temp.path().join(workspace::LOCKFILE);
     let mut current = old.clone();
     for _ in 0..MAX_CHECKS {
-        let build = workspace::check(lockfile.path, reports, true, cargo_args)?;
+        write_locks(&candidate, &current)?;
+        let build = workspace::check(path, &reports, Some(&candidate), cargo_args)?;
         if !build.errors.is_empty() {
             build.print_failure();
             return Err("cargo check failed".into());
         }
-        let compiled = workspace::reports(reports)?;
+        let compiled = workspace::reports(&reports)?;
         if build.outdated == 0 {
             if !build.success {
                 build.print_failure();
                 return Err("cargo check failed".into());
             }
-            return Ok((current, compiled));
+            return Ok(compiled);
         }
 
         // A crate with an outdated lock fails to compile, which hides the targets
@@ -105,64 +94,21 @@ fn refresh(
             build.print_failure();
             return Err("cargo check reported outdated locks without recording them".into());
         }
-        lockfile.write(&next)?;
         current = next;
     }
     Err(format!(
         "{} still changed after {MAX_CHECKS} checks",
-        lockfile.path.display()
+        path.display()
     ))
 }
 
-/// Tracks what this run wrote, so that it never overwrites someone else's edit.
-struct Lockfile<'a> {
-    path: &'a Path,
-    /// The contents this run expects on disk.
-    expected: Option<String>,
+fn write_locks(path: &Path, locks: &Locks) -> Result<(), String> {
+    let locks = toml::to_string(locks).map_err(|error| error.to_string())?;
+    let contents = format!("# Managed by cargo-tripline. Do not edit manually.\n{locks}");
+    replace(path, &contents).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-impl Lockfile<'_> {
-    fn write(&mut self, locks: &Locks) -> Result<(), String> {
-        if workspace::read_lockfile(self.path)? != self.expected {
-            return Err(format!(
-                "{} changed during the update; run it again",
-                self.path.display()
-            ));
-        }
-        let locks = toml::to_string(locks).map_err(|error| error.to_string())?;
-        let contents = format!("# Managed by cargo-tripline. Do not edit manually.\n{locks}");
-        replace(self.path, Some(&contents))
-            .map_err(|error| format!("{}: {error}", self.path.display()))?;
-        self.expected = Some(contents);
-        Ok(())
-    }
-
-    /// Undoes this run's writes after a failure.
-    fn restore(&self, original: Option<&str>) {
-        if self.expected.as_deref() == original {
-            return;
-        }
-        match workspace::read_lockfile(self.path) {
-            Ok(current) if current == self.expected => {
-                if let Err(error) = replace(self.path, original) {
-                    eprintln!(
-                        "tripline: could not restore {}: {error}",
-                        self.path.display()
-                    );
-                }
-            }
-            _ => eprintln!(
-                "tripline: {} changed during the update, so it was not restored",
-                self.path.display()
-            ),
-        }
-    }
-}
-
-fn replace(path: &Path, contents: Option<&str>) -> io::Result<()> {
-    let Some(contents) = contents else {
-        return fs::remove_file(path);
-    };
+fn replace(path: &Path, contents: &str) -> io::Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
     temp.write_all(contents.as_bytes())?;
     temp.persist(path).map_err(|error| error.error)?;

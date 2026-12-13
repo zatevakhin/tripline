@@ -67,7 +67,7 @@ fn fixture_command(program: impl AsRef<OsStr>, dir: &Path) -> Command {
             Path::new(env!("CARGO_TARGET_TMPDIR")).join("fixtures"),
         )
         .env_remove("CARGO_BUILD_TARGET_DIR")
-        .env_remove("TRIPLINE_SHOW_HASH")
+        .env_remove("TRIPLINE_CANDIDATE")
         .env_remove("TRIPLINE_LOCKFILE")
         .env_remove("TRIPLINE_REPORT_DIR");
     command
@@ -325,8 +325,8 @@ fn architecture() { assert_eq!(caller(), 45); }
     assert!(mixed.contains("mismatched types"));
     assert_eq!(fs::read_to_string(&lockfile).unwrap(), locked);
 
-    // Cargo reports build script failures outside its JSON messages. The
-    // update writes the new fingerprints before seeing it, then rolls back.
+    // Cargo reports build script failures outside its JSON messages. Even a
+    // failure after checking candidate fingerprints must leave the baseline intact.
     write(&lib, &changed);
     write(
         &root.join("Cargo.toml"),

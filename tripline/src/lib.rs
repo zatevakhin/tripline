@@ -17,8 +17,8 @@ const LOCKFILE: &str = "tripline.lock";
 const LOCKFILE_ENV: &str = "TRIPLINE_LOCKFILE";
 /// Set by `cargo tripline` to a directory that collects every compiled lock.
 const REPORT_DIR_ENV: &str = "TRIPLINE_REPORT_DIR";
-/// Set by `cargo tripline update` to include new fingerprints in errors.
-const SHOW_HASH_ENV: &str = "TRIPLINE_SHOW_HASH";
+/// Private lockfile used while `cargo tripline update` checks dependent targets.
+const CANDIDATE_ENV: &str = "TRIPLINE_CANDIDATE";
 
 /// 64-bit FNV-1a, which does not depend on the Rust version or platform.
 struct Fnv(u64);
@@ -207,7 +207,15 @@ fn expand_locked(args: Args, item: &Tokens, signature_only: bool) -> Result<Toke
     let actual = fingerprint(tokens.clone(), &args);
     let placement = placement(item, function);
     let lockfile = lockfile().map_err(|error| Error::new(span, error))?;
-    let path = &lockfile.path;
+    // Dependencies from other workspaces must still check their own lockfile.
+    let managed = env::var_os(LOCKFILE_ENV)
+        .is_some_and(|managed| same_lockfile(Path::new(&managed), &lockfile.path));
+    let candidate = if managed {
+        env::var_os(CANDIDATE_ENV).map(PathBuf::from)
+    } else {
+        None
+    };
+    let path = candidate.as_ref().unwrap_or(&lockfile.path);
     let expected = match fs::read_to_string(path) {
         Ok(source) => toml::from_str::<BTreeMap<String, String>>(&source)
             .map_err(|error| Error::new(span, format!("{}: {error}", path.display())))?
@@ -220,9 +228,7 @@ fn expand_locked(args: Args, item: &Tokens, signature_only: bool) -> Result<Toke
         Err(error) => return Err(Error::new(span, format!("{}: {error}", path.display()))),
     };
 
-    // `None` outside `cargo tripline`; `Some(false)` for another workspace's locks.
-    let managed = env::var_os(LOCKFILE_ENV).map(|managed| same_lockfile(Path::new(&managed), path));
-    if managed == Some(true) {
+    if managed {
         if let Some(dir) = env::var_os(REPORT_DIR_ENV) {
             report(Path::new(&dir), &key, &actual).map_err(|error| {
                 Error::new(span, format!("TRIPLINE: cannot record `{key}`: {error}"))
@@ -231,8 +237,7 @@ fn expand_locked(args: Args, item: &Tokens, signature_only: bool) -> Result<Toke
     }
 
     if expected.as_deref() != Some(&actual) {
-        let disclose =
-            env::var_os(SHOW_HASH_ENV).is_some_and(|value| value == "1") && managed != Some(false);
+        let disclose = candidate.is_some();
         let mut message = if disclose {
             format!("TRIPLINE_UPDATE|{key}|{actual}\nTRIPLINE ({label}): `{key}` needs a lockfile update.")
         } else {
