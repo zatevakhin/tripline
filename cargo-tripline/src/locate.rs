@@ -60,10 +60,18 @@ pub(crate) fn source_locks(targets: &[Target]) -> Result<BTreeMap<String, Source
         for found in parsed.found {
             for lock in found.locks {
                 if let Some(key) = lock.key {
-                    locks.entry(key).or_insert_with(|| SourceLock {
+                    // Compiler reports coalesce identical fingerprints, including
+                    // identical signatures on different types. Check sites here.
+                    let site = SourceLock {
                         path: file.clone(),
                         line: lock.line,
-                    });
+                    };
+                    if let Some(first) = locks.insert(key.clone(), site) {
+                        return Err(format!(
+                            "duplicate lock `{key}` at {}:{} and {}:{}; give each item a distinct `id = \"...\"`",
+                            first.path.display(), first.line, file.display(), lock.line
+                        ));
+                    }
                 }
             }
         }
