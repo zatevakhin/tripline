@@ -20,7 +20,7 @@ pub(crate) fn run(revision: &str, cargo_args: &[String]) -> Result<(), String> {
         .map(|source| workspace::parse_locks(&name, &source))
         .transpose()?;
     let mut locator = Locator::new(&base);
-    let mut clean = compare(
+    let clean = compare(
         &name,
         revision,
         before.as_ref(),
@@ -31,16 +31,22 @@ pub(crate) fn run(revision: &str, cargo_args: &[String]) -> Result<(), String> {
     let reports = tempfile::tempdir()
         .map_err(|error| format!("could not create a temporary directory: {error}"))?;
     let build = workspace::check(&path, reports.path(), false, cargo_args)?;
-    if build.success && build.errors.is_empty() {
-        // A lock exists if it compiled, or if it is in the source but behind
-        // features or platforms this build didn't enable.
-        let compiled = workspace::reports(reports.path())?;
-        let source = locate::source_locks(&workspace::targets()?)?;
-        for key in after
-            .iter()
-            .flat_map(|locks| locks.keys())
-            .filter(|key| !compiled.contains_key(*key) && !source.contains_key(*key))
-        {
+    if !build.success || !build.errors.is_empty() {
+        build.print_failure();
+        return Err("cargo check failed; verification incomplete".into());
+    }
+
+    let compiled = workspace::reports(reports.path())?;
+    let source = locate::source_locks(&workspace::targets()?)?;
+    let accepted = after.unwrap_or_default();
+    let mut uncompiled = 0;
+    let mut missing = 0;
+    for key in accepted.keys().filter(|key| !compiled.contains_key(*key)) {
+        if source.contains_key(key) {
+            eprintln!("{name}: `{key}` is present but not compiled; fingerprint not checked");
+            uncompiled += 1;
+        } else {
+            missing += 1;
             let lines = locator.describe(key, Missing::NotInSource);
             if lines.is_empty() {
                 eprintln!("{name}: `{key}` is no longer in the source; was its attribute, item, file, module or target removed?");
@@ -50,19 +56,17 @@ pub(crate) fn run(revision: &str, cargo_args: &[String]) -> Result<(), String> {
                     eprintln!("  {line}");
                 }
             }
-            clean = false;
         }
-        locate::warn_unaccepted(&source, &after.unwrap_or_default(), &base.workdir);
-    } else {
-        build.print_failure();
-        eprintln!("tripline: cargo check failed");
-        clean = false;
     }
-
-    if !clean {
-        return Err("[AI AGENT NOTICE]: Tripline locks changed. Human review is required.".into());
+    locate::warn_unaccepted(&source, &accepted, &base.workdir);
+    println!(
+        "tripline: {} verified, {uncompiled} present but not compiled, {missing} missing.",
+        compiled.len()
+    );
+    if !clean || missing > 0 {
+        return Err("protected locks changed or disappeared; review the differences".into());
     }
-    println!("tripline: verified cleanly against {revision}.");
+    println!("tripline: lockfile matches {revision}.");
     Ok(())
 }
 
