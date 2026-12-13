@@ -5,28 +5,23 @@ few tests, interfaces or implementations that need deliberate review. When a
 developer or coding agent changes a protected item, the next build that compiles
 it fails and shows the reason you supplied.
 
-Suppose a scheduler must run equal-priority jobs in submission order. A refactor
-can replace the scheduling algorithm, but changing the expected order to make a
-failing test pass would silently change the requirement.
+Suppose a refactor moves user files under `users/{id}/`. Uploads and downloads
+both use the same helper, so a test that uploads a new avatar and reads it back
+still passes. But what happens to avatars uploaded before the refactor?
 
 ```rust
 #[tripline::locked(
-    reason = "Equal-priority jobs must run in submission order, not by job ID",
-    see = "docs/scheduling.md",
+    reason = "Existing avatars are stored under these keys. Changing the format requires a migration.",
+    see = "docs/storage.md",
 )]
-#[test]
-fn equal_priority_is_fifo() {
-    let mut queue = Scheduler::new();
-    queue.submit("B", 5);
-    queue.submit("A", 5);
-    assert_eq!(queue.next_job(), Some("B"));
+pub fn avatar_key(user_id: u64) -> String {
+    format!("avatars/{user_id}.png")
 }
 ```
 
-Lock the test when the implementation is free to change. Lock the algorithm
-itself if changing it requires a separate review, for example because the tests
-can't capture worst-case timing. Use `#[tripline::locked_signature]` to protect
-a function or method declaration while leaving its body editable.
+Changing this helper to return `users/{user_id}/avatar.png` now triggers a
+compiler error with the migration reminder. The developer can keep the old keys
+or plan how to move existing files before switching to the new format.
 
 ## Set up a lock
 
@@ -51,16 +46,56 @@ Both attributes require a nonblank `reason = "..."`. Explain why the decision
 matters, especially when an alternative looks simpler. Optionally add `see` to
 point to a design document. Use the CLI and macros from the same checkout.
 
-For the example in a package named `scheduler`, review the test, then record it:
+For the example in a package named `storage`, preview the changes, review the
+helper and record its fingerprint:
 
 ```sh
-cargo tripline update scheduler::equal_priority_is_fifo --human-confirmed
+cargo tripline update
+cargo tripline update storage::avatar_key --human-confirmed
 cargo test --workspace
 ```
 
 Commit the workspace's `tripline.lock` alongside the annotations. Ordinary builds
 use the macros and lockfile, not the CLI. Run `cargo check --all-targets` or
 `cargo test` early: a plain `cargo check` may not compile test-only locks.
+
+## What to protect
+
+**Behavior.** If the implementation is free to change, lock a regression test
+instead of the helper. Here the expected key is independent of the upload code.
+
+```rust
+#[tripline::locked(reason = "Readers must still find avatars uploaded before the migration")]
+#[test]
+fn reads_existing_avatars() {
+    assert_eq!(avatar_key(42), "avatars/42.png");
+}
+```
+
+**An interface.** `locked_signature` leaves the body editable. You can change
+how URLs are built without changing the function callers use.
+
+```rust
+#[tripline::locked_signature(reason = "Client libraries call this function with a numeric user ID")]
+pub fn avatar_url(user_id: u64) -> String {
+    format!("/files/{}", avatar_key(user_id))
+}
+```
+
+**A data structure or constant.** Sometimes the other end of a contract is
+outside the Rust workspace, such as a plugin or an existing browser session.
+
+```rust
+#[tripline::locked(reason = "The image plugin expects these fields in this order")]
+#[repr(C)]
+pub struct ImageSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[tripline::locked(reason = "Renaming this cookie signs out existing users")]
+pub const SESSION_COOKIE: &str = "session_id";
+```
 
 ## When a lock trips
 
@@ -76,7 +111,7 @@ locks. Otherwise keep the contract intact or ask for clarification.
 cargo tripline update
 
 # Accept two reviewed changes, including a signature.
-cargo tripline update scheduler::equal_priority_is_fifo 'scheduler::submit#sig' --human-confirmed
+cargo tripline update storage::avatar_key 'storage::avatar_url#sig' --human-confirmed
 ```
 
 Use exact keys: the Cargo package name, `::`, the item name and, for signature
@@ -101,7 +136,7 @@ compile them, and are checked in every build that does. To record or update
 their fingerprints, pass Cargo arguments after `--`:
 
 ```sh
-cargo tripline update scheduler::fast_path --human-confirmed -- --features fast
+cargo tripline update storage::fast_path --human-confirmed -- --features fast
 ```
 
 `update` and `verify` warn about locks that have no entry yet because no update
@@ -142,9 +177,9 @@ cargo tripline verify main
 `HEAD` can't tell you who approved a committed change. For example, assign
 `tripline.lock` and relevant Cargo manifests to reviewers in `CODEOWNERS` and
 require owner approval in branch protection. Use a PR base revision available
-in CI instead of `main` if needed. Comparing
-with the base exits nonzero **even for an intentional, approved update**, so don't
-make that comparison an unconditional merge requirement if changes are allowed.
+in CI instead of `main` if needed. Comparing with the base exits nonzero
+**even for an intentional, approved update**, so don't make that comparison an
+unconditional merge requirement if changes are allowed.
 
 `verify` fails if:
 
