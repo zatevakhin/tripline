@@ -30,7 +30,7 @@ pub(crate) fn run(revision: &str, cargo_args: &[String]) -> Result<(), String> {
 
     let reports = tempfile::tempdir()
         .map_err(|error| format!("could not create a temporary directory: {error}"))?;
-    let build = workspace::check(&path, reports.path(), false, cargo_args)?;
+    let build = workspace::check(&path, reports.path(), None, cargo_args)?;
     if !build.success || !build.errors.is_empty() {
         build.print_failure();
         return Err("cargo check failed; verification incomplete".into());
