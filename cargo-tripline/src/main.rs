@@ -21,7 +21,10 @@ enum CargoCli {
 enum Cmd {
     /// Refresh the workspace's tripline.lock without editing Rust source.
     Update {
-        /// Confirm a human reviewed the change.
+        /// Exact lock keys (e.g. demo::order or demo::parse#sig). Omit to update all.
+        #[arg(value_name = "KEY")]
+        keys: Vec<String>,
+        /// Confirm a human approved the selected changes.
         #[arg(long)]
         human_confirmed: bool,
         /// Extra `cargo check` arguments, such as `--all-features`.
@@ -43,9 +46,10 @@ fn main() -> ExitCode {
     let CargoCli::Tripline { command } = CargoCli::parse();
     let result = match command {
         Cmd::Update {
+            keys,
             human_confirmed,
             cargo_args,
-        } => update::run(human_confirmed, &cargo_args),
+        } => update::run(human_confirmed, &keys, &cargo_args),
         Cmd::Verify { base, cargo_args } => verify::run(&base, &cargo_args),
     };
     match result {

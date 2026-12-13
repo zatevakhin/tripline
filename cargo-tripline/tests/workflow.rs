@@ -369,6 +369,95 @@ fn architecture() { assert_eq!(caller(), 45); }
 }
 
 #[test]
+fn scoped_updates_leave_unselected_changes_pending_across_targets() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    package(
+        root,
+        "scoped",
+        &format!(
+            "[dependencies]\ntripline = {{ path = {} }}\n[features]\nextra = []\n",
+            tripline_path()
+        ),
+    );
+    let lib = root.join("src/lib.rs");
+    let test = root.join("tests/order.rs");
+    let lockfile = root.join("tripline.lock");
+    write(&lib, "#[tripline::locked_signature] pub fn count() -> u32 { 3 }\n#[tripline::locked] pub fn obsolete() {}\n");
+    write(
+        &test,
+        "#[tripline::locked] #[test] fn order() { assert_eq!(scoped::count(), 3); }\n",
+    );
+    assert_success(&cli(root, &["update", "--human-confirmed"]));
+    let original = locks(&lockfile);
+
+    write(
+        &lib,
+        r#"
+#[tripline::locked_signature] pub fn count() -> u64 { 4 }
+#[tripline::locked] pub fn added() {}
+#[cfg(feature = "extra")] #[tripline::locked] pub fn extra() {}
+"#,
+    );
+    write(
+        &test,
+        "#[tripline::locked] #[test] fn order() { assert_eq!(scoped::count(), 4); }\n",
+    );
+    assert_failure(&cli(root, &["update", "scoped::order"]));
+    for (key, message) in [
+        ("scoped::typo", "unknown lock"),
+        ("scoped::extra", "was not compiled"),
+    ] {
+        let error = assert_failure(&cli(
+            root,
+            &["update", "scoped::order", key, "--human-confirmed"],
+        ));
+        assert!(error.contains(message), "{error}");
+        assert_eq!(locks(&lockfile), original);
+    }
+
+    // Updating the integration test requires checking the library against a
+    // candidate, but must not accept its three unrelated changes.
+    let selected = cli(root, &["update", "scoped::order", "--human-confirmed"]);
+    assert_success(&selected);
+    let pending = stderr(&selected);
+    for key in ["scoped::count#sig", "scoped::added", "scoped::obsolete"] {
+        assert!(pending.contains(&format!("pending: `{key}`")), "{pending}");
+    }
+    assert!(
+        !pending.contains("`scoped::added` has no entry"),
+        "{pending}"
+    );
+    let partial = locks(&lockfile);
+    assert_ne!(partial["scoped::order"], original["scoped::order"]);
+    assert_eq!(partial["scoped::count#sig"], original["scoped::count#sig"]);
+    assert_eq!(partial["scoped::obsolete"], original["scoped::obsolete"]);
+    assert!(!partial.contains_key("scoped::added"));
+    assert_failure(&cargo_in(root, "check"));
+
+    let rest = cli(
+        root,
+        &[
+            "update",
+            "--human-confirmed",
+            "scoped::count#sig",
+            "scoped::added",
+            "scoped::obsolete",
+            "scoped::extra",
+            "--",
+            "--features",
+            "extra",
+        ],
+    );
+    assert_success(&rest);
+    let final_locks = locks(&lockfile);
+    assert_eq!(final_locks["scoped::order"], partial["scoped::order"]);
+    assert!(final_locks.contains_key("scoped::extra"));
+    assert!(!final_locks.contains_key("scoped::obsolete"));
+    assert_success(&cargo_in(root, "test"));
+}
+
+#[test]
 fn identical_signatures_on_different_types_need_distinct_keys() {
     let dir = tempdir().unwrap();
     let root = dir.path();

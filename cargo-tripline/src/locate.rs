@@ -120,7 +120,7 @@ pub(crate) fn warn_unaccepted(
     {
         let path = lock.path.strip_prefix(root).unwrap_or(&lock.path);
         eprintln!(
-            "warning: {}:{}: `{key}` has no entry in tripline.lock yet, because no update compiled it; run `cargo tripline update --human-confirmed` with the features or target that compile it",
+            "warning: {}:{}: `{key}` has no entry in tripline.lock yet, because no update compiled it; after review, run `cargo tripline update {key} --human-confirmed` with the features or target that compile it",
             path.display(),
             lock.line
         );
