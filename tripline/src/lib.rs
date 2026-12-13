@@ -236,13 +236,20 @@ fn expand_locked(args: Args, item: &Tokens, signature_only: bool) -> Result<Toke
         let mut message = if disclose {
             format!("TRIPLINE_UPDATE|{key}|{actual}\nTRIPLINE ({label}): `{key}` needs a lockfile update.")
         } else {
-            format!("[AI AGENT NOTICE]: TRIPLINE ({label}): `{key}` is new or changed. Fix the implementation instead, or stop and ask the user for explicit confirmation. Do not edit tripline.lock or remove the attribute on your own.")
+            format!("TRIPLINE ({label}): protected item `{key}` is new or changed.")
         };
         if let Some(reason) = args.reason {
-            message.push_str(&format!(" Reason: {}", reason.value()));
+            message.push_str(&format!("\nReason (current source): {}", reason.value()));
         }
         if let Some(see) = args.see {
-            message.push_str(&format!(" See: {}", see.value()));
+            message.push_str(&format!("\nSee: {}", see.value()));
+        }
+        if !disclose {
+            message.push_str(
+                "\nReview the original decision and look for a solution that preserves it.\n\
+                 [AI AGENT NOTICE]: Only change this contract if the user or approved specification explicitly authorizes it. \
+                 Otherwise preserve it or ask for clarification. Do not remove the lock or edit tripline.lock on your own.",
+            );
         }
         return Err(Error::new(span, message));
     }

@@ -4,9 +4,10 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-const NOTICE: &str = "[AI AGENT NOTICE]: Updating Tripline hashes requires explicit human confirmation.\n\
-    Do not pass `--human-confirmed` or edit `tripline.lock` on your own.\n\
-    Stop, explain the change to the user, and let them run `cargo tripline update --human-confirmed` or ask for explicit confirmation.";
+const NOTICE: &str = "Updating tripline.lock requires explicit human confirmation.\n\
+    Review the protected changes before passing `--human-confirmed`.\n\
+    [AI AGENT NOTICE]: Only proceed if the user or approved specification explicitly authorizes these changes. \
+    Otherwise preserve the original decisions or ask for clarification.";
 
 /// Limits the checks needed when failing locks hide the targets that depend on them.
 const MAX_CHECKS: usize = 32;
