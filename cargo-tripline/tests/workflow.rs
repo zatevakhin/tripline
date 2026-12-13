@@ -363,6 +363,51 @@ fn architecture() { assert_eq!(caller(), 45); }
 }
 
 #[test]
+fn identical_signatures_on_different_types_need_distinct_keys() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    package(
+        root,
+        "twins",
+        &format!(
+            "[dependencies]\ntripline = {{ path = {} }}\n",
+            tripline_path()
+        ),
+    );
+    let lib = root.join("src/lib.rs");
+    let first =
+        "pub struct A; impl A { #[tripline::locked_signature] pub fn count(&self) -> u32 { 3 } }\n";
+    let second =
+        "pub struct B; impl B { #[tripline::locked_signature] pub fn count(&self) -> u32 { 4 } }\n";
+    write(&lib, first);
+    let update = ["update", "--human-confirmed"];
+    assert_success(&cli(root, &update));
+    let repo = gix::init(root).unwrap();
+    commit(&repo, tree_of_dir(&repo, root), "one method");
+    let lockfile = root.join("tripline.lock");
+    let original = locks(&lockfile);
+
+    write(&lib, &format!("{first}{second}"));
+    for args in [&update[..], &["verify"]] {
+        let error = assert_failure(&cli(root, args));
+        assert!(
+            error.contains("duplicate lock `twins::count#sig`"),
+            "{error}"
+        );
+        assert!(
+            error.contains("lib.rs:1") && error.contains("lib.rs:2"),
+            "{error}"
+        );
+    }
+    assert_eq!(locks(&lockfile), original);
+
+    let distinct = second.replace("locked_signature", "locked_signature(id = \"B::count\")");
+    write(&lib, &format!("{first}{distinct}"));
+    assert_success(&cli(root, &update));
+    assert_eq!(locks(&lockfile).len(), 2);
+}
+
+#[test]
 fn rejects_malformed_attributes_and_declarations_without_bodies() {
     let dir = tempdir().unwrap();
     package(
