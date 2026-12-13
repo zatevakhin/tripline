@@ -1,9 +1,32 @@
 # Tripline
 
-Tripline makes changes to selected Rust items fail compilation until a reviewer
-accepts a new fingerprint. Use `#[tripline::locked]` for an entire item, and
-`#[tripline::locked_signature]` for a function or method declaration whose body
-should remain editable.
+Tripline brings human decisions into the Rust compiler's feedback loop. Mark a
+few tests, interfaces or implementations that need deliberate review. When a
+developer or coding agent changes a protected item, the next build that compiles
+it fails and shows the reason you supplied.
+
+Suppose a scheduler must run equal-priority jobs in submission order. A refactor
+can replace the scheduling algorithm, but changing the expected order to make a
+failing test pass would silently change the requirement.
+
+```rust
+#[tripline::locked(
+    reason = "Equal-priority jobs must run in submission order, not by job ID",
+    see = "docs/scheduling.md",
+)]
+#[test]
+fn equal_priority_is_fifo() {
+    let mut queue = Scheduler::new();
+    queue.submit("B", 5);
+    queue.submit("A", 5);
+    assert_eq!(queue.next_job(), Some("B"));
+}
+```
+
+Lock the test when the implementation is free to change. Lock the algorithm
+itself if changing it requires a separate review, for example because the tests
+can't capture worst-case timing. Use `#[tripline::locked_signature]` to protect
+a function or method declaration while leaving its body editable.
 
 ## Set up a lock
 
@@ -24,44 +47,59 @@ cargo add --path /path/to/tripline/tripline
 `tripline` brings in `tripline-core`, which holds the code both the macros and
 the CLI use to compute lock keys. Don't depend on `tripline-core` directly.
 
-Put a lock on the item. `reason` and `see` are optional context shown when the
-lock trips. Renamed dependencies and imported attributes work too:
+Add the attribute above the item. Both `reason` and `see` are optional. Explain
+why the decision matters, especially when an alternative looks simpler. Use the
+CLI and macros from the same checkout.
 
-```rust
-#[tripline::locked_signature(
-    reason = "Callers rely on this API",
-    see = "docs/architecture.md",
-)]
-pub fn answer() -> u32 {
-    42
-}
+For the example in a package named `scheduler`, review the test, then record it:
+
+```sh
+cargo tripline update scheduler::equal_priority_is_fifo --human-confirmed
+cargo test --workspace
 ```
 
-After reviewing the change, run `cargo tripline update --human-confirmed`. This
-writes the workspace's `tripline.lock`, even when run from a member crate, and
-never rewrites Rust source. Commit `tripline.lock` alongside the annotations:
+Commit the workspace's `tripline.lock` alongside the annotations. Ordinary builds
+use the macros and lockfile, not the CLI. Run `cargo check --all-targets` or
+`cargo test` early: a plain `cargo check` may not compile test-only locks.
 
-```toml
-# Managed by cargo-tripline. Do not edit manually.
-"my-crate::answer#sig" = "7c1e4a90b2f3d812"
+## When a lock trips
+
+Read the reason, compare the edit with the original decision and look for a
+solution that preserves it. The diagnostic quotes the **current source**, so
+check the diff if the explanation itself changed. For coding agents, a general
+refactoring request doesn't authorize changing a protected decision. If the user
+or approved specification explicitly calls for that change, update just those
+locks. Otherwise keep the contract intact or ask for clarification.
+
+```sh
+# Accept two reviewed changes, including a signature.
+cargo tripline update scheduler::equal_priority_is_fifo 'scheduler::submit#sig' --human-confirmed
+
+# Accept all changes, including removals, after reviewing the entire workspace.
+cargo tripline update --human-confirmed
 ```
 
-Keys use the Cargo package name and item name, with `#sig` appended for
-signature locks. If items in the same package share a name, give each a distinct
-`id = "module::item"`.
+Use exact keys: the Cargo package name, `::`, the item's `id` or name, and `#sig`
+for signature locks. Give items with the same name distinct `id = "module::item"`
+values. `update` and `verify` reject duplicate keys at separate source sites,
+even when signatures are identical.
 
-`update` checks every target in the workspace, as `cargo check --workspace
---all-targets` does, and records the fingerprints of the locks that compile. It
-lists each change: new and changed fingerprints, and removed entries for locks
-whose attribute is gone from the source. If Cargo reports any other error, the
-lockfile stays as it was; warnings are fine.
+`update` checks all workspace targets against a temporary candidate before
+replacing the workspace lockfile. It never rewrites Rust source. Selecting a
+removed key drops its entry; for a rename select both old and new keys. Unknown
+keys, selected source locks that didn't compile, and unrelated build errors leave
+the lockfile untouched. Warnings are fine.
+
+A scoped update can succeed with **pending** changes. Unselected additions,
+edits and removals are listed but not accepted. Builds can still fail until you
+resolve them. Omitting keys updates all compiled locks and prunes missing ones.
 
 Locks behind features or platforms keep their entries when a build doesn't
 compile them, and are checked in every build that does. To record or update
 their fingerprints, pass Cargo arguments after `--`:
 
 ```sh
-cargo tripline update --human-confirmed -- --features fast
+cargo tripline update scheduler::fast_path --human-confirmed -- --features fast
 ```
 
 `update` and `verify` warn about locks that have no entry yet because no update
@@ -70,9 +108,11 @@ compiled them, such as a Windows-only lock on Linux.
 ## What a lock covers
 
 A fingerprint covers the item's tokens and the attribute's `id`, `reason` and
-`see`, so editing a reason also needs a reviewed update. Comments and line
-breaks don't matter, but spacing between adjacent punctuation does: `> >` and
-`>>` are different tokens. Run rustfmt before `update`.
+`see`, so editing a reason also needs a reviewed update. It doesn't follow links
+or resolve types. Renaming a parameter can trip a signature lock, while changing
+a type alias elsewhere can change the API without tripping it. Ordinary comments
+and line breaks don't matter, but doc comments become attributes and punctuation
+spacing can matter: `> >` and `>>` differ. Run rustfmt before `update`.
 
 `locked_signature` ignores the function body and works on free functions and
 methods with bodies. Use `locked` on a test, function, type, trait, module,
@@ -86,9 +126,23 @@ already checked them, and a workspace lockfile isn't part of a member's package.
 
 ## Verify in CI
 
+Use two different checks for two different questions:
+
 ```sh
+# Required consistency check on a clean checkout of the proposed commit.
+cargo tripline verify HEAD
+cargo test --workspace
+
+# Separate review signal: did the PR change the accepted baseline?
 cargo tripline verify main
 ```
+
+`HEAD` can't tell you who approved a committed change. For example, assign
+`tripline.lock` and relevant Cargo manifests to reviewers in `CODEOWNERS` and
+require owner approval in branch protection. Use a PR base revision available
+in CI instead of `main` if needed. Comparing
+with the base exits nonzero **even for an intentional, approved update**, so don't
+make that comparison an unconditional merge requirement if changes are allowed.
 
 `verify` fails if:
 
@@ -96,19 +150,17 @@ cargo tripline verify main
   `HEAD`). It lists added, removed and changed entries. It reads the
   repository with gix, so it doesn't need a `git` executable.
 - `cargo check --workspace --all-targets` fails, which includes changes to
-  locked items.
+  compiled locks. A build failure leaves verification incomplete.
+- The source scan finds duplicate keys or cannot read or parse a source file.
 - An entry in `tripline.lock` has no lock in the source anymore: its
   attribute, item or file was removed, or no `mod` declaration or target
-  includes its file. Plain `cargo test` still passes in these cases.
+  includes its file. Plain `cargo test` can still pass in these cases.
 
-A lock is in the source if a build compiles it, or if its attribute is in a file
-that a target's root file reaches through `mod` declarations, whatever their
-`cfg`. So locks behind features or platforms count even when this build doesn't
-enable them. Pass the same Cargo arguments as for `update` to also check their
-fingerprints.
-
-In CI, use a base revision that's available in the checkout. Each run rechecks
-the crates that contain locks, so that it sees every lock.
+After a successful build, `verify` distinguishes verified fingerprints, entries
+present but not compiled, and missing locks. It follows `mod` declarations from
+target roots regardless of `cfg`, including conditional `path` alternatives.
+Presence alone does **not** check a fingerprint. Repeat verification with the
+relevant features and targets, e.g. `cargo tripline verify HEAD -- --features fast`.
 
 When a lock is missing, whether it is no longer in the source or its entry was
 removed from `tripline.lock`, `verify` finds it in the base revision's source
@@ -128,12 +180,10 @@ only names the key.
 
 Tripline is a review guardrail, not an authorization or tamper-proof mechanism.
 The confirmation flag is an acknowledgment, not proof of human approval.
-Tripline checks that locks stay in the source and that locked items are
-unchanged where they compile. It doesn't report a lock disabled by a `cfg`
-that is never true, such as `#[cfg(any())]` or `#[cfg(false)]`, or a locked
-test that no longer runs because of `test = false` or `harness = false` in
-`Cargo.toml`. Protect `tripline.lock` and Cargo manifests with your normal code
-review or ownership rules.
+The scanner recognizes paths ending in `locked` or `locked_signature`, including
+renamed dependencies and direct imports. It doesn't resolve aliases or decide
+whether a `cfg` can ever be true. A disabled test can remain present but
+uncompiled. Verification doesn't run tests or check that a harness runs them.
 
 ## Development
 
