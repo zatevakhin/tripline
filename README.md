@@ -25,19 +25,20 @@ or plan how to move existing files before switching to the new format.
 
 ## Set up a lock
 
-Install the CLI from this workspace (Rust 1.95 or later; the `tripline` crate
-itself needs Rust 1.85):
+Install the CLI (Rust 1.95 or later; the `tripline` crate itself needs Rust 1.85):
 
 ```sh
-cargo install --locked --path cargo-tripline
+cargo install cargo-tripline --locked
 ```
 
 Add `tripline` as a dependency in the crate that uses it (a dev-dependency is
-enough if the locks are used only in tests). For a local checkout, for example:
+enough if the locks are used only in tests):
 
 ```sh
-cargo add --path /path/to/tripline/tripline
+cargo add tripline
 ```
+
+From a checkout: `cargo install --locked --path cargo-tripline`, `cargo add --path /path/to/tripline/tripline`.
 
 `tripline` brings in `tripline-core`, which holds the code both the macros and
 the CLI use to compute lock keys. Don't depend on `tripline-core` directly.
@@ -122,7 +123,7 @@ unnoticed without it?** If there's no example, leave the item editable.
 
 ### Getting advice on locks
 
-Use the optional [Tripline skill](skills/tripline/SKILL.md) to decide whether
+Use the optional [Tripline skill](https://github.com/zatevakhin/tripline/blob/main/skills/tripline/SKILL.md) to decide whether
 and where a lock would help. For example:
 
 > We need to keep existing avatars readable while we reorganize uploads.
@@ -263,3 +264,7 @@ uncompiled. Verification doesn't run tests or check that a harness runs them.
 ## Development
 
 Just develop it!
+
+## License
+
+MIT, see [LICENSE](https://github.com/zatevakhin/tripline/blob/main/LICENSE).
