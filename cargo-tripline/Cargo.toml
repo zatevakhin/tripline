@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version = "1.95"
 description = "Cargo subcommand for reviewing Rust Tripline locks"
 repository.workspace = true
+license.workspace = true
 readme = "../README.md"
 keywords = ["cargo-subcommand", "cli", "testing", "review"]
 categories = ["development-tools::cargo-plugins", "development-tools"]

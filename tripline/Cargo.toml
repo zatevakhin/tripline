@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version = "1.85"
 description = "Compile-time fingerprints for Rust items and function signatures"
 repository.workspace = true
+license.workspace = true
 readme = "../README.md"
 keywords = ["procedural-macro", "macros", "testing", "fingerprint", "review"]
 categories = ["development-tools::procedural-macro-helpers", "development-tools::testing"]
