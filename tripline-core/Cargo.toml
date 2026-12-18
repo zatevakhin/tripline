@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version = "1.85"
 description = "Lock keys shared by the tripline macros and cargo-tripline; depend on tripline instead"
 repository.workspace = true
+license.workspace = true
 readme = "README.md"
 keywords = ["procedural-macro", "macros", "fingerprint"]
 categories = ["development-tools::procedural-macro-helpers"]
